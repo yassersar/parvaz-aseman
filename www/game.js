@@ -1,4 +1,4 @@
-/* پرواز آسمان — Sky Flight
+/* Sky Flight
  * A simple, kid-friendly airplane game for ages 4+.
  * Pure canvas, no external assets, no network, no ads.
  */
@@ -42,15 +42,8 @@
 
   var plane = { x: 0, y: 0, vx: 0, vy: 0, r: 30, tilt: 0, prevY: 0, invuln: 0 };
 
-  var STORE_BEST = 'parvaz.best';
-  var STORE_MUTE = 'parvaz.mute';
-
-  /* ---------------- Persian digits ---------------- */
-  function fa(n) {
-    var s = String(n);
-    var map = ['۰', '۱', '۲', '۳', '۴', '۵', '۶', '۷', '۸', '۹'];
-    return s.replace(/[0-9]/g, function (d) { return map[+d]; });
-  }
+  var STORE_BEST = 'skyflight.best';
+  var STORE_MUTE = 'skyflight.mute';
 
   /* ---------------- Sound (synthesized, no files) ---------------- */
   var audio = null;
@@ -94,7 +87,7 @@
 
   function updateSoundIcon() {
     btnSound.classList.toggle('muted', muted);
-    btnSound.setAttribute('aria-label', muted ? 'روشن کردن صدا' : 'بیکار کردن صدا');
+    btnSound.setAttribute('aria-label', muted ? 'Turn sound on' : 'Turn sound off');
   }
 
   /* ---------------- Layout ---------------- */
@@ -149,7 +142,7 @@
   function loadBest() {
     try { best = parseInt(localStorage.getItem(STORE_BEST) || '0', 10) || 0; }
     catch (e) { best = 0; }
-    startBestEl.textContent = fa(best);
+    startBestEl.textContent = String(best);
   }
 
   function saveBest() {
@@ -160,7 +153,7 @@
   }
 
   function updateHud() {
-    scoreEl.textContent = fa(score);
+    scoreEl.textContent = String(score);
     var s = '';
     for (var i = 0; i < maxHearts; i++) s += i < hearts ? '❤️' : '🤍';
     heartsEl.textContent = s;
@@ -206,9 +199,9 @@
   function endGame() {
     state = 'over';
     saveBest();
-    finalScoreEl.textContent = fa(score);
-    finalBestEl.textContent = fa(best);
-    startBestEl.textContent = fa(best);
+    finalScoreEl.textContent = String(score);
+    finalBestEl.textContent = String(best);
+    startBestEl.textContent = String(best);
     showScreen('over');
     sfx.over();
   }

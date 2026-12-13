@@ -15,7 +15,7 @@ html, body {
   overflow: hidden;
   background: #5cb8f2;
   color: var(--ink);
-  font-family: Vazirmatn, "Segoe UI", Tahoma, "Iranian Sans", sans-serif;
+  font-family: "Baloo 2", "Nunito", "Segoe UI", Tahoma, sans-serif;
   -webkit-user-select: none;
   user-select: none;
   -webkit-tap-highlight-color: transparent;
@@ -49,7 +49,7 @@ html, body {
   justify-content: space-between;
   gap: 10px;
   pointer-events: none;
-  direction: rtl;
+  direction: ltr;
 }
 
 .hud-side {

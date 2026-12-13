@@ -61,12 +61,12 @@ cd android && ./gradlew bundleRelease
 
 ## گام ۶ — ساخت برنامه در Play Console
 1. Play Console > Create app.
-2. نام: پرواز آسمان — بازی هواپیما
+2. نام: Sky Flight — Plane Game
 3. زبان پیش‌فرض: فارسی
 4. نوع: Game، رایگان
 5. اعلام‌نامه‌ها را پر کن:
    - App content > Privacy policy: نشانی صفحه حریم خصوصی
-   - Content rating: پرسش‌نامه را طبق `docs/store-listing-fa.md` پر کن
+   - Content rating: پرسش‌نامه را طبق `docs/store-listing.md` پر کن
    - Target audience: 4 تا 15 سال
    - Data safety: بدون جمع‌آوری داده
    - Ads: بدون تبلیغ

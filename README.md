@@ -1,36 +1,36 @@
-# پرواز آسمان — Sky Flight ✈️
+# Sky Flight ✈️
 
-یک بازی هواپیمایی ساده و شاد برای کودکان و نوجوانان (۴ تا ۱۵ سال).
+A simple, cheerful airplane game for children and teenagers (ages 4 to 15).
 
-با هواپیما پرواز کن، ستاره جمع کن و از پرنده‌ها دوری کن. بدون تبلیغ، بدون خرید درون‌برنامه‌ای، بدون اینترنت.
+Fly your plane, collect stars and stay away from the birds. No ads, no in-app purchases, no internet.
 
-![آیکون بازی](www/icons/icon-512.png)
+![Game icon](www/icons/icon-512.png)
 
-## بازی
+## The game
 
-- **کنترل:** انگشت را روی صفحه بکش. یا با کلیدهای جهت‌دار / WASD.
-- **هدف:** ستاره و بادکنک بگیر، از پرنده‌ها دوری کن.
-- **جان:** سه قلب. قلبِ شناور یک جان اضافه می‌کند.
-- **امتیاز:** ستاره ۱، بادکنک ۳، قلب اضافه ۲.
-- **سرعت:** بازی با بالا رفتن امتیاز سخت‌تر می‌شود.
-- **رکورد:** بهترین امتیاز روی دستگاه ذخیره می‌شود.
+- **Control:** drag your finger on the screen. Or use the arrow keys / WASD.
+- **Goal:** collect stars and balloons. Stay away from birds.
+- **Lives:** three hearts. A floating heart gives one life back.
+- **Points:** star = 1, balloon = 3, extra heart = 2.
+- **Speed:** the game gets harder as your score grows.
+- **Record:** the best score is saved on the device.
 
-## اجرای محلی
+## Run it locally
 
 ```bash
 node tools/serve.js
 ```
-سپس http://127.0.0.1:5173 را باز کن. هیچ نصب وابستگی لازم نیست.
+Then open http://127.0.0.1:5173. No dependency install is needed.
 
-## ساخت آیکون
+## Build the icons
 
 ```bash
 node tools/make-icons.js
 ```
-فایل‌ها: `resources/icon.png`، `resources/splash.png`، `www/icons/*.png`.
-طرح آیکون با کد کشیده می‌شود، پس به ابزار گرافیکی نیاز نیست.
+Output: `resources/icon.png`, `resources/splash.png`, `www/icons/*.png`.
+The icon artwork is drawn by code, so you need no graphic tool.
 
-## ساخت اپ اندروید
+## Build the Android app
 
 ```bash
 npm install
@@ -41,24 +41,24 @@ npx cap sync android
 npx cap open android      # Android Studio
 ```
 
-خروجی برای Google Play: فایل `AAB` با امضای نسخه انتشار.
-راهنمای کامل: [docs/publish-play-fa.md](docs/publish-play-fa.md)
+The Google Play output is a signed release `AAB` (Android App Bundle).
+Full guide: [docs/publish-play.md](docs/publish-play.md) (in Persian)
 
-بیلد خودکار: گردش‌کار `.github/workflows/android-build.yml` (تب Actions > Android build).
+Automatic build: the workflow `.github/workflows/android-build.yml` (Actions tab > Android build).
 
-## ساختار پروژه
+## Project layout
 
 ```
-www/           بازی (HTML، CSS، JS، آیکون‌ها، صفحه حریم خصوصی)
-tools/         سرور محلی، ساخت آیکون، پچ امضای اندروید
-docs/          متن فروشگاه، راهنمای انتشار
-resources/     آیکون و اسپلش بزرگ برای Capacitor
+www/           the game (HTML, CSS, JS, icons, privacy page)
+tools/         local server, icon builder, Android signing patch
+docs/          store listing text and publishing guide
+resources/     large icon and splash for Capacitor
 ```
 
-## حریم خصوصی
+## Privacy
 
-بازی هیچ داده‌ای جمع نمی‌کند. متن کامل: [www/privacy.html](www/privacy.html)
+The game collects no data. Full text: [www/privacy.html](www/privacy.html)
 
-## مجوز
+## License
 
 MIT — [LICENSE](LICENSE)

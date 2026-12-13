@@ -2,7 +2,7 @@
   "name": "parvaz-aseman",
   "version": "1.0.0",
   "private": true,
-  "description": "پرواز آسمان — a kid-friendly airplane game for Google Play",
+  "description": "Sky Flight — a kid-friendly airplane game for Google Play",
   "scripts": {
     "serve": "node tools/serve.js",
     "icons": "node tools/make-icons.js",
