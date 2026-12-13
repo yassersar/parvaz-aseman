@@ -1,0 +1,20 @@
+{
+  "name": "parvaz-aseman",
+  "version": "1.0.0",
+  "private": true,
+  "description": "پرواز آسمان — a kid-friendly airplane game for Google Play",
+  "scripts": {
+    "serve": "node tools/serve.js",
+    "icons": "node tools/make-icons.js",
+    "android:init": "npx cap add android && node tools/patch-android-signing.js",
+    "android:sync": "npx cap sync android",
+    "android:open": "npx cap open android",
+    "android:aab": "npx cap sync android && cd android && ./gradlew bundleRelease"
+  },
+  "devDependencies": {
+    "@capacitor/android": "^7.0.0",
+    "@capacitor/cli": "^7.0.0",
+    "@capacitor/core": "^7.0.0"
+  },
+  "license": "MIT"
+}

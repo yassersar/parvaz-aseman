@@ -1,0 +1,13 @@
+{
+  "appId": "com.yassersar.parvaz",
+  "appName": "پرواز آسمان",
+  "webDir": "www",
+  "android": {
+    "backgroundColor": "#5cb8f2",
+    "allowMixedContent": false,
+    "captureInput": false
+  },
+  "server": {
+    "androidScheme": "https"
+  }
+}

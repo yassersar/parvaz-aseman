@@ -1,0 +1,15 @@
+node_modules/
+android/
+ios/
+dist/
+*.log
+.DS_Store
+Thumbs.db
+resources/*.psd
+*.keystore
+*.jks
+keystore.properties
+.env
+
+# local screenshots
+preview-*.png
