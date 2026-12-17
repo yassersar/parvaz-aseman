@@ -1,7 +1,7 @@
 {
   "name": "Sky Flight",
   "short_name": "Sky Flight",
-  "description": "An airplane game for children and teenagers",
+  "description": "A 3D airplane game: fly, shoot targets, land to refuel and repair.",
   "lang": "en",
   "dir": "ltr",
   "start_url": "./index.html",

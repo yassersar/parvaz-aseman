@@ -44,5 +44,17 @@ src = src.replace('    buildTypes {', signingBlock);
 
 src = src.replace(/release\s*\{/, 'release {\n            signingConfig signingConfigs.parvazRelease');
 
+// optional version bump from the build machine (GitHub Actions)
+var versionCode = process.env.VERSION_CODE;
+var versionName = process.env.VERSION_NAME;
+if (versionCode) {
+  src = src.replace(/versionCode\s+\d+/, 'versionCode ' + parseInt(versionCode, 10));
+  console.log('versionCode = ' + parseInt(versionCode, 10));
+}
+if (versionName) {
+  src = src.replace(/versionName\s+"[^"]*"/, 'versionName "' + versionName.replace(/"/g, '') + '"');
+  console.log('versionName = ' + versionName);
+}
+
 fs.writeFileSync(gradlePath, src);
 console.log('Patched android/app/build.gradle with release signing config.');

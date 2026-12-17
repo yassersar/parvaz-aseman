@@ -1,809 +1,1286 @@
-/* Sky Flight
- * A simple, kid-friendly airplane game for ages 4+.
- * Pure canvas, no external assets, no network, no ads.
+/* Sky Flight 3D
+ * A kid-friendly 3D airplane game for ages 5+.
+ * Fly with one finger, shoot with another finger.
+ * Fuel is used in the air. Land to refill fuel and repair to 100%.
+ * No ads, no in-app purchases, no network.
+ *
+ * Built on three.js (local file in vendor/). MIT license.
  */
-(function () {
-  'use strict';
+import * as THREE from './vendor/three.module.min.js';
 
-  var canvas = document.getElementById('game');
-  var ctx = canvas.getContext('2d');
+/* ---------------- helpers ---------------- */
+const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
+const lerp = (a, b, t) => a + (b - a) * t;
+const rand = (a, b) => a + Math.random() * (b - a);
+const smooth = (t) => t * t * (3 - 2 * t);
 
-  var scoreEl = document.getElementById('score');
-  var heartsEl = document.getElementById('hearts');
-  var startBestEl = document.getElementById('startBest');
-  var finalScoreEl = document.getElementById('finalScore');
-  var finalBestEl = document.getElementById('finalBest');
+/* ---------------- DOM ---------------- */
+const canvas = document.getElementById('game');
+const flashEl = document.getElementById('flash');
+const scoreEl = document.getElementById('score');
+const fuelFill = document.getElementById('fuelFill');
+const healthFill = document.getElementById('healthFill');
+const toastEl = document.getElementById('toast');
+const btnFire = document.getElementById('btn-fire');
+const btnLand = document.getElementById('btn-land');
+const landIcon = btnLand.querySelector('.land-icon');
+const landText = btnLand.querySelector('.land-text');
+const altEl = document.getElementById('alt');
+const spdEl = document.getElementById('spd');
+const targetEl = document.getElementById('targetCount');
+const btnSound = document.getElementById('btn-sound');
+const btnPause = document.getElementById('btn-pause');
+const startBestEl = document.getElementById('startBest');
+const finalScoreEl = document.getElementById('finalScore');
+const finalBestEl = document.getElementById('finalBest');
+const overTitleEl = document.getElementById('overTitle');
+const screens = {
+  start: document.getElementById('screen-start'),
+  pause: document.getElementById('screen-pause'),
+  over: document.getElementById('screen-over')
+};
 
-  var screens = {
-    start: document.getElementById('screen-start'),
-    pause: document.getElementById('screen-pause'),
-    over: document.getElementById('screen-over')
-  };
-  var btnSound = document.getElementById('btn-sound');
-  var btnPause = document.getElementById('btn-pause');
+const STORE_BEST = 'skyflight.best';
+const STORE_MUTE = 'skyflight.mute';
+const LAND_Y = 1.66;
 
-  var W = 0, H = 0, S = 1, DPR = 1;
-  var bgGrad = null;
+/* ---------------- state ---------------- */
+const GAME = {
+  state: 'start', // start | playing | landing | rollout | landed | takeoff | paused | over
+  pausedFrom: null,
+  score: 0,
+  health: 100,
+  fuel: 100,
+  best: 0,
+  speed: 60,
+  shake: 0,
+  fireCooldown: 0,
+  spawnTimer: 1.2,
+  ready: false,
+  landStartY: 12,
+  landStartDist: 270,
+  hudTimer: 0,
+  lowFuelWarned: false,
+  landedT: 0
+};
 
-  var state = 'start'; // start | playing | paused | over
-  var score = 0;
-  var hearts = 3;
-  var maxHearts = 3;
-  var best = 0;
-  var time = 0;
-  var shake = 0;
-  var spawnTimer = 1.2;
-  var clouds = [];
-  var entities = [];
-  var particles = [];
+const plane = {
+  x: 0, y: 12, z: 0,
+  targetX: 0, targetY: 12,
+  roll: 0, pitch: 0, yaw: 0
+};
 
-  var pointer = { active: false, x: 0, y: 0 };
-  var keys = { left: false, right: false, up: false, down: false };
+let gearT = 0; // 0 = gear up, 1 = gear down
 
-  var plane = { x: 0, y: 0, vx: 0, vy: 0, r: 30, tilt: 0, prevY: 0, invuln: 0 };
+const keys = { left: false, right: false, up: false, down: false, fire: false };
 
-  var STORE_BEST = 'skyflight.best';
-  var STORE_MUTE = 'skyflight.mute';
+/* ---------------- audio (synthesized) ---------------- */
+let audio = null;
+let muted = false;
+try { muted = localStorage.getItem(STORE_MUTE) === '1'; } catch (e) { muted = false; }
 
-  /* ---------------- Sound (synthesized, no files) ---------------- */
-  var audio = null;
-  var muted = false;
-  try { muted = localStorage.getItem(STORE_MUTE) === '1'; } catch (e) { muted = false; }
+function audioCtx() {
+  if (muted) return null;
+  if (!audio) {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return null;
+    audio = new AC();
+  }
+  if (audio.state === 'suspended') audio.resume();
+  return audio;
+}
 
-  function audioCtx() {
-    if (muted) return null;
-    if (!audio) {
-      var AC = window.AudioContext || window.webkitAudioContext;
-      if (!AC) return null;
-      audio = new AC();
+function tone(freq, start, dur, type, vol, endFreq) {
+  const a = audioCtx();
+  if (!a) return;
+  const t0 = a.currentTime + (start || 0);
+  const osc = a.createOscillator();
+  const gain = a.createGain();
+  osc.type = type || 'sine';
+  osc.frequency.setValueAtTime(freq, t0);
+  if (endFreq) osc.frequency.exponentialRampToValueAtTime(Math.max(30, endFreq), t0 + dur);
+  gain.gain.setValueAtTime(0.0001, t0);
+  gain.gain.exponentialRampToValueAtTime(vol || 0.16, t0 + 0.015);
+  gain.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+  osc.connect(gain).connect(a.destination);
+  osc.start(t0);
+  osc.stop(t0 + dur + 0.03);
+}
+
+const sfx = {
+  shoot: () => { tone(1050, 0, 0.07, 'square', 0.05, 620); },
+  boom: () => { tone(170, 0, 0.3, 'sawtooth', 0.18, 45); tone(90, 0.02, 0.24, 'triangle', 0.12, 35); },
+  hit: () => { tone(240, 0, 0.18, 'sawtooth', 0.16, 90); tone(120, 0.06, 0.22, 'square', 0.1, 60); },
+  touchdown: () => { tone(320, 0, 0.08, 'square', 0.1, 180); },
+  land: () => { tone(523, 0, 0.12, 'triangle', 0.13); tone(659, 0.12, 0.12, 'triangle', 0.13); tone(784, 0.24, 0.16, 'triangle', 0.13); },
+  ready: () => { tone(784, 0, 0.1, 'triangle', 0.14); tone(1046, 0.1, 0.18, 'triangle', 0.14); },
+  takeoff: () => { tone(320, 0, 0.3, 'sawtooth', 0.1, 760); },
+  crash: () => { tone(200, 0, 0.4, 'sawtooth', 0.2, 40); tone(100, 0.15, 0.5, 'square', 0.14, 30); },
+  start: () => { tone(523, 0, 0.1, 'triangle', 0.13); tone(659, 0.1, 0.1, 'triangle', 0.13); tone(784, 0.2, 0.16, 'triangle', 0.13); }
+};
+
+function updateSoundIcon() {
+  btnSound.classList.toggle('muted', muted);
+  btnSound.setAttribute('aria-label', muted ? 'Turn sound on' : 'Turn sound off');
+}
+
+/* ---------------- renderer / scene ---------------- */
+let renderer;
+try {
+  renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+} catch (err) {
+  document.getElementById('screen-start').querySelector('.sub').textContent =
+    'This device cannot start 3D. Please use a newer browser.';
+  throw err;
+}
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.22;
+
+const scene = new THREE.Scene();
+scene.fog = new THREE.Fog('#f2b489', 120, 640);
+
+const camera = new THREE.PerspectiveCamera(64, 1, 0.1, 1600);
+camera.position.set(0, 16, 14);
+
+/* sky dome with a vertical gradient */
+const skyMat = new THREE.ShaderMaterial({
+  uniforms: {
+    top: { value: new THREE.Color('#2b3f6b') },
+    bottom: { value: new THREE.Color('#ff9c4a') }
+  },
+  vertexShader:
+    'varying vec3 vDir; void main(){ vDir = normalize(position); ' +
+    'gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+  fragmentShader:
+    'uniform vec3 top; uniform vec3 bottom; varying vec3 vDir; ' +
+    'void main(){ float h = clamp(vDir.y * 1.4 + 0.08, 0.0, 1.0); ' +
+    'gl_FragColor = vec4(mix(bottom, top, h), 1.0); }',
+  side: THREE.BackSide,
+  depthWrite: false,
+  fog: false
+});
+const sky = new THREE.Mesh(new THREE.SphereGeometry(900, 24, 16), skyMat);
+scene.add(sky);
+
+/* lights */
+const hemi = new THREE.HemisphereLight('#ffd7b0', '#1b6b86', 2.2);
+scene.add(hemi);
+
+const sunLight = new THREE.DirectionalLight('#ffd0a0', 2.6);
+sunLight.position.set(70, 55, 45);
+scene.add(sunLight);
+const sunTarget = new THREE.Object3D();
+scene.add(sunTarget);
+sunLight.target = sunTarget;
+
+/* visible sun disc */
+const sunDisc = new THREE.Mesh(
+  new THREE.SphereGeometry(62, 18, 14),
+  new THREE.MeshBasicMaterial({ color: '#fff0c4', fog: false })
+);
+scene.add(sunDisc);
+
+/* ---------------- ground ---------------- */
+const groundMat = new THREE.MeshStandardMaterial({ color: '#22b6d8', roughness: 0.28, metalness: 0.3 });
+const ground = new THREE.Mesh(new THREE.PlaneGeometry(4000, 4000), groundMat);
+ground.rotation.x = -Math.PI / 2;
+ground.position.y = 0;
+scene.add(ground);
+
+/* ---------------- plane model ---------------- */
+function buildPlane() {
+  const g = new THREE.Group();
+  // A-10 Thunderbolt II colors
+  const grey = new THREE.MeshStandardMaterial({ color: '#8d9489', roughness: 0.55, metalness: 0.25 });
+  const dark = new THREE.MeshStandardMaterial({ color: '#5c635c', roughness: 0.65, metalness: 0.2 });
+  const metal = new THREE.MeshStandardMaterial({ color: '#3a3f41', roughness: 0.5, metalness: 0.5 });
+  const glass = new THREE.MeshStandardMaterial({ color: '#35535f', roughness: 0.1, metalness: 0.7, emissive: '#123246', emissiveIntensity: 0.3 });
+  const flameOuter = new THREE.MeshBasicMaterial({ color: '#ff9a38', transparent: true, opacity: 0.8 });
+  const flameInner = new THREE.MeshBasicMaterial({ color: '#fff0a8' });
+  const jets = [];
+
+  // fat fuselage
+  const body = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.58, 5.2, 16), grey);
+  body.rotation.x = Math.PI / 2;
+  body.position.z = 0.3;
+  g.add(body);
+
+  // blunt round nose
+  const nose = new THREE.Mesh(new THREE.SphereGeometry(0.56, 16, 12), grey);
+  nose.scale.set(1, 0.95, 1.7);
+  nose.position.z = -2.75;
+  g.add(nose);
+
+  // bubble canopy near the nose
+  const canopy = new THREE.Mesh(new THREE.SphereGeometry(0.5, 14, 10), glass);
+  canopy.scale.set(0.85, 0.7, 1.5);
+  canopy.position.set(0, 0.4, -1.6);
+  g.add(canopy);
+
+  // GAU-8 gun under the nose
+  const gun = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 1.8, 8), metal);
+  gun.rotation.x = Math.PI / 2;
+  gun.position.set(0, -0.4, -2.95);
+  g.add(gun);
+  const gunHousing = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.42, 1.0), dark);
+  gunHousing.position.set(0, -0.35, -2.2);
+  g.add(gunHousing);
+
+  // two big turbofans on the rear fuselage
+  for (const side of [-1, 1]) {
+    const nacelle = new THREE.Mesh(new THREE.CylinderGeometry(0.52, 0.56, 2.8, 14), grey);
+    nacelle.rotation.x = Math.PI / 2;
+    nacelle.position.set(side * 1.02, 0.72, 1.15);
+    g.add(nacelle);
+
+    const intake = new THREE.Mesh(new THREE.CylinderGeometry(0.46, 0.46, 0.16, 14), metal);
+    intake.rotation.x = Math.PI / 2;
+    intake.position.set(side * 1.02, 0.72, -0.28);
+    g.add(intake);
+
+    const exhaust = new THREE.Mesh(new THREE.CylinderGeometry(0.4, 0.44, 0.3, 14), metal);
+    exhaust.rotation.x = Math.PI / 2;
+    exhaust.position.set(side * 1.02, 0.72, 2.62);
+    g.add(exhaust);
+
+    const pylon = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.16, 1.4), dark);
+    pylon.position.set(side * 0.55, 0.55, 1.1);
+    g.add(pylon);
+
+    const flame = new THREE.Mesh(new THREE.ConeGeometry(0.35, 1.1, 8), flameOuter);
+    flame.rotation.x = Math.PI / 2;
+    flame.position.set(side * 1.02, 0.72, 3.2);
+    g.add(flame);
+    jets.push(flame);
+
+    const core = new THREE.Mesh(new THREE.ConeGeometry(0.18, 0.6, 8), flameInner);
+    core.rotation.x = Math.PI / 2;
+    core.position.set(side * 1.02, 0.72, 2.95);
+    g.add(core);
+    jets.push(core);
+  }
+
+  // long straight wings, high on the body
+  for (const side of [-1, 1]) {
+    const wing = new THREE.Mesh(new THREE.BoxGeometry(4.2, 0.16, 1.85), grey);
+    wing.position.set(side * 2.5, 0.2, 0.2);
+    g.add(wing);
+
+    const tip = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.12, 2.0, 8), dark);
+    tip.rotation.x = Math.PI / 2;
+    tip.position.set(side * 4.55, 0.2, 0.15);
+    g.add(tip);
+
+    // pylons with bombs under the wing
+    for (const wx of [1.9, 3.1]) {
+      const pylon = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.26, 0.5), dark);
+      pylon.position.set(side * wx, 0.03, 0.2);
+      g.add(pylon);
+      const bomb = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.16, 1.2, 8), metal);
+      bomb.rotation.x = Math.PI / 2;
+      bomb.position.set(side * wx, -0.16, 0.1);
+      g.add(bomb);
     }
-    if (audio.state === 'suspended') audio.resume();
-    return audio;
   }
 
-  function tone(freq, start, dur, type, vol) {
-    var a = audioCtx();
-    if (!a) return;
-    var t0 = a.currentTime + (start || 0);
-    var osc = a.createOscillator();
-    var gain = a.createGain();
-    osc.type = type || 'sine';
-    osc.frequency.setValueAtTime(freq, t0);
-    gain.gain.setValueAtTime(0.0001, t0);
-    gain.gain.exponentialRampToValueAtTime(vol || 0.18, t0 + 0.02);
-    gain.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
-    osc.connect(gain).connect(a.destination);
-    osc.start(t0);
-    osc.stop(t0 + dur + 0.02);
+  // twin tail fins
+  for (const side of [-1, 1]) {
+    const fin = new THREE.Mesh(new THREE.BoxGeometry(0.12, 1.6, 0.95), grey);
+    fin.position.set(side * 1.25, 1.2, 2.25);
+    fin.rotation.z = side * 0.12;
+    g.add(fin);
+    const finTip = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.22, 0.99), dark);
+    finTip.position.set(side * 1.34, 1.95, 2.25);
+    g.add(finTip);
+  }
+  const stab = new THREE.Mesh(new THREE.BoxGeometry(4.2, 0.14, 0.95), grey);
+  stab.position.set(0, 0.1, 2.2);
+  g.add(stab);
+
+  // landing gear (goes up in the air, comes down to land)
+  const gear = new THREE.Group();
+  const wheelGeo = new THREE.CylinderGeometry(0.3, 0.3, 0.18, 10);
+  const wheelPositions = [[-1.45, -1.15, 0.35], [1.45, -1.15, 0.35], [0, -1.15, -1.55]];
+  for (let i = 0; i < wheelPositions.length; i++) {
+    const w = wheelPositions[i];
+    const wheel = new THREE.Mesh(wheelGeo, grey);
+    wheel.rotation.z = Math.PI / 2;
+    wheel.position.set(w[0], w[1], w[2]);
+    gear.add(wheel);
+    const strut = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.5, 0.12), grey);
+    strut.position.set(w[0], w[1] + 0.28, w[2]);
+    gear.add(strut);
+  }
+  g.add(gear);
+
+  g.userData.jets = jets;
+  g.userData.gear = gear;
+  return g;
+}
+
+const planeGroup = buildPlane();
+planeGroup.position.set(0, 12, 0);
+scene.add(planeGroup);
+
+/* ---------------- enemies ---------------- */
+const E_GEO = {
+  body: new THREE.CylinderGeometry(0.32, 0.44, 3.4, 10),
+  nose: new THREE.ConeGeometry(0.44, 1.3, 10),
+  wing: new THREE.BoxGeometry(3.2, 0.12, 1.2),
+  fin: new THREE.BoxGeometry(0.1, 0.95, 0.75),
+  canopy: new THREE.SphereGeometry(0.34, 8, 8),
+  glow: new THREE.SphereGeometry(0.24, 8, 8)
+};
+const E_MAT = {
+  body: new THREE.MeshStandardMaterial({ color: '#38434f', roughness: 0.5, metalness: 0.3 }),
+  dark: new THREE.MeshStandardMaterial({ color: '#20282f', roughness: 0.6 }),
+  big: new THREE.MeshStandardMaterial({ color: '#6b3fc4', roughness: 0.5 }),
+  bigDark: new THREE.MeshStandardMaterial({ color: '#452776', roughness: 0.6 }),
+  glass: new THREE.MeshStandardMaterial({ color: '#0d2233', roughness: 0.2, metalness: 0.6 }),
+  fire: new THREE.MeshBasicMaterial({ color: '#ff7a2a' })
+};
+
+const enemies = [];
+
+function buildEnemy(big) {
+  const g = new THREE.Group();
+  const main = big ? E_MAT.big : E_MAT.body;
+  const dark = big ? E_MAT.bigDark : E_MAT.dark;
+
+  const body = new THREE.Mesh(E_GEO.body, main);
+  body.rotation.x = Math.PI / 2;
+  g.add(body);
+
+  const nose = new THREE.Mesh(E_GEO.nose, main);
+  nose.rotation.x = Math.PI / 2;
+  nose.position.z = 2.2;
+  g.add(nose);
+
+  const canopy = new THREE.Mesh(E_GEO.canopy, E_MAT.glass);
+  canopy.scale.set(0.8, 0.6, 1.6);
+  canopy.position.set(0, 0.3, 0.45);
+  g.add(canopy);
+
+  for (const side of [-1, 1]) {
+    const wing = new THREE.Mesh(E_GEO.wing, dark);
+    wing.position.set(side * 1.4, -0.04, -0.2);
+    wing.rotation.y = -side * 0.4;
+    g.add(wing);
+
+    const fin = new THREE.Mesh(E_GEO.fin, dark);
+    fin.position.set(side * 0.5, 0.5, -1.35);
+    fin.rotation.z = side * 0.2;
+    g.add(fin);
   }
 
-  var sfx = {
-    star: function () { tone(880, 0, 0.12, 'triangle', 0.16); tone(1320, 0.06, 0.14, 'triangle', 0.12); },
-    heart: function () { tone(523, 0, 0.1, 'sine', 0.16); tone(784, 0.09, 0.16, 'sine', 0.16); },
-    hit: function () { tone(180, 0, 0.22, 'sawtooth', 0.16); tone(110, 0.08, 0.28, 'sawtooth', 0.12); },
-    start: function () { tone(523, 0, 0.1, 'triangle', 0.14); tone(659, 0.1, 0.1, 'triangle', 0.14); tone(784, 0.2, 0.16, 'triangle', 0.14); },
-    over: function () { tone(660, 0, 0.16, 'triangle', 0.14); tone(440, 0.14, 0.24, 'triangle', 0.14); }
-  };
+  const glow = new THREE.Mesh(E_GEO.glow, E_MAT.fire);
+  glow.position.set(0, 0, -1.95);
+  g.add(glow);
 
-  function updateSoundIcon() {
-    btnSound.classList.toggle('muted', muted);
-    btnSound.setAttribute('aria-label', muted ? 'Turn sound on' : 'Turn sound off');
-  }
+  if (big) g.scale.setScalar(1.45);
+  return g;
+}
 
-  /* ---------------- Layout ---------------- */
-  function resize() {
-    W = canvas.clientWidth || window.innerWidth;
-    H = canvas.clientHeight || window.innerHeight;
-    DPR = Math.min(window.devicePixelRatio || 1, 2);
-    canvas.width = Math.round(W * DPR);
-    canvas.height = Math.round(H * DPR);
-    ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+function spawnEnemy() {
+  if (enemies.length > 12) return;
+  const big = Math.random() < 0.16 && GAME.score > 40;
+  const mesh = buildEnemy(big);
+  const ex = clamp(plane.x + rand(-18, 18), -26, 26);
+  const ey = clamp(plane.y + rand(-8, 8), 3.5, 20);
+  mesh.position.set(ex, ey, plane.z - 175);
+  scene.add(mesh);
+  enemies.push({
+    mesh,
+    big,
+    hp: big ? 2 : 1,
+    points: big ? 25 : 10,
+    radius: big ? 2.6 : 1.8,
+    speed: (big ? 26 : 33) + Math.min(16, GAME.score * 0.03) + rand(0, 5),
+    sway: rand(0, Math.PI * 2),
+    baseX: ex,
+    baseY: ey
+  });
+}
 
-    S = Math.max(0.62, Math.min(1.5, Math.min(W, H) / 640));
-    plane.r = 26 * S;
+function removeEnemy(i, boom) {
+  const e = enemies[i];
+  scene.remove(e.mesh);
+  enemies.splice(i, 1);
+  if (boom) explosion(e.mesh.position.x, e.mesh.position.y, e.mesh.position.z, e.big ? 1.4 : 1);
+}
 
-    bgGrad = ctx.createLinearGradient(0, 0, 0, H);
-    bgGrad.addColorStop(0, '#4aa8ea');
-    bgGrad.addColorStop(0.45, '#8ed2f7');
-    bgGrad.addColorStop(1, '#d6f0ff');
+/* ---------------- bullets ---------------- */
+const bulletGeo = new THREE.SphereGeometry(0.26, 8, 6);
+const bulletMat = new THREE.MeshBasicMaterial({ color: '#fff36b' });
+const bullets = [];
 
-    if (state === 'start') {
-      plane.x = W * 0.5;
-      plane.y = H * 0.62;
-    }
-    plane.x = clamp(plane.x || W * 0.28, plane.r, W - plane.r);
-    plane.y = clamp(plane.y || H * 0.5, plane.r + 60, H - plane.r - 10);
-    buildClouds();
-  }
+function shoot() {
+  if (GAME.state !== 'playing' || GAME.fireCooldown > 0) return;
+  GAME.fireCooldown = 0.13;
+  const m = new THREE.Mesh(bulletGeo, bulletMat);
+  m.position.set(plane.x, plane.y - 0.02, plane.z - 3.2);
+  scene.add(m);
+  bullets.push({ mesh: m });
+  sfx.shoot();
+}
 
-  function buildClouds() {
-    clouds = [];
-    var count = 7;
-    for (var i = 0; i < count; i++) {
-      clouds.push({
-        x: Math.random() * W,
-        y: H * (0.1 + Math.random() * 0.75),
-        s: (0.5 + Math.random() * 0.9) * S,
-        depth: 0.15 + Math.random() * 0.45,
-        alpha: 0.25 + Math.random() * 0.4
-      });
-    }
-  }
+/* ---------------- particles ---------------- */
+const sparkGeo = new THREE.BoxGeometry(0.36, 0.36, 0.36);
+const sparkMats = [
+  new THREE.MeshBasicMaterial({ color: '#ffd23f' }),
+  new THREE.MeshBasicMaterial({ color: '#ff8a3d' }),
+  new THREE.MeshBasicMaterial({ color: '#ff5b3d' }),
+  new THREE.MeshBasicMaterial({ color: '#ffffff' })
+];
+const sparks = [];
 
-  function clamp(v, a, b) { return v < a ? a : (v > b ? b : v); }
-
-  /* ---------------- Game flow ---------------- */
-  function showScreen(name) {
-    ['start', 'pause', 'over'].forEach(function (k) {
-      screens[k].classList.toggle('hidden', k !== name);
+function explosion(x, y, z, scale) {
+  const count = Math.round(10 * (scale || 1));
+  for (let i = 0; i < count; i++) {
+    const m = new THREE.Mesh(sparkGeo, sparkMats[i % sparkMats.length]);
+    m.position.set(x, y, z);
+    const s = rand(0.4, 1.1) * (scale || 1);
+    m.scale.setScalar(s);
+    scene.add(m);
+    sparks.push({
+      mesh: m,
+      vx: rand(-11, 11) * scale,
+      vy: rand(-6, 12) * scale,
+      vz: rand(-11, 11) * scale - 3,
+      life: rand(0.4, 0.85),
+      age: 0
     });
   }
+}
 
-  function loadBest() {
-    try { best = parseInt(localStorage.getItem(STORE_BEST) || '0', 10) || 0; }
-    catch (e) { best = 0; }
-    startBestEl.textContent = String(best);
+/* ---------------- scenery ---------------- */
+const clouds = [];
+const cloudMat = new THREE.MeshStandardMaterial({ color: '#ffd8c4', roughness: 1, flatShading: true });
+const cloudGeo = new THREE.SphereGeometry(1, 7, 6);
+
+function buildCloud() {
+  const g = new THREE.Group();
+  const n = 4 + Math.floor(Math.random() * 3);
+  for (let i = 0; i < n; i++) {
+    const p = new THREE.Mesh(cloudGeo, cloudMat);
+    const s = rand(6, 13);
+    p.scale.set(s, s * 0.72, s);
+    p.position.set(rand(-11, 11), rand(-2, 2), rand(-7, 7));
+    g.add(p);
   }
+  return g;
+}
 
-  function saveBest() {
-    if (score > best) {
-      best = score;
-      try { localStorage.setItem(STORE_BEST, String(best)); } catch (e) {}
+function placeCloud(c) {
+  c.position.set(rand(-160, 160), rand(22, 78), plane.z - rand(120, 620));
+}
+
+for (let i = 0; i < 22; i++) {
+  const c = buildCloud();
+  placeCloud(c);
+  c.position.z = plane.z + rand(-80, 500) - 120;
+  scene.add(c);
+  clouds.push(c);
+}
+
+const hills = [];
+const hillMats = [
+  new THREE.MeshStandardMaterial({ color: '#5e7f5c', roughness: 1, flatShading: true }),
+  new THREE.MeshStandardMaterial({ color: '#6d6f5e', roughness: 1, flatShading: true }),
+  new THREE.MeshStandardMaterial({ color: '#44604f', roughness: 1, flatShading: true })
+];
+const hillGeo = new THREE.ConeGeometry(1, 1, 7);
+
+function placeHill(h) {
+  const s = rand(45, 140);
+  // some are low land, some are tall rocks
+  const tall = Math.random() < 0.55;
+  h.scale.set(s, s * (tall ? rand(0.55, 1.15) : rand(0.12, 0.28)), s);
+  h.position.set((Math.random() < 0.5 ? -1 : 1) * rand(80, 430), (h.scale.y) / 2 - 3, plane.z - rand(-160, 720));
+}
+
+for (let i = 0; i < 16; i++) {
+  const h = new THREE.Mesh(hillGeo, hillMats[i % hillMats.length]);
+  placeHill(h);
+  h.position.z = plane.z + rand(-150, 600) - 150;
+  scene.add(h);
+  hills.push(h);
+}
+
+/* rocks and green tops on the islands */
+const trees = [];
+const rockMat = new THREE.MeshStandardMaterial({ color: '#6b6f60', roughness: 1, flatShading: true });
+const leafMat = new THREE.MeshStandardMaterial({ color: '#3f7a4a', roughness: 1, flatShading: true });
+const rockGeo = new THREE.ConeGeometry(1, 1, 6);
+const leafGeo = new THREE.ConeGeometry(1.5, 1.3, 6);
+
+function buildTree() {
+  const g = new THREE.Group();
+  const height = rand(5, 16);
+  const r = new THREE.Mesh(rockGeo, rockMat);
+  r.scale.set(rand(3, 6), height, rand(3, 6));
+  r.position.y = height / 2;
+  const l = new THREE.Mesh(leafGeo, leafMat);
+  l.position.y = height * 0.92;
+  g.add(r, l);
+  return g;
+}
+
+function placeTree(t) {
+  t.scale.setScalar(rand(0.7, 1.5));
+  t.position.set((Math.random() < 0.5 ? -1 : 1) * rand(34, 300), 0, plane.z - rand(-120, 560));
+}
+
+for (let i = 0; i < 40; i++) {
+  const t = buildTree();
+  placeTree(t);
+  scene.add(t);
+  trees.push(t);
+}
+
+/* ---------------- runway ---------------- */
+const runway = new THREE.Group();
+{
+  const island = new THREE.Mesh(
+    new THREE.BoxGeometry(52, 3, 260),
+    new THREE.MeshStandardMaterial({ color: '#6f9a5d', roughness: 1 })
+  );
+  island.position.y = -1.5;
+  runway.add(island);
+
+  const beach = new THREE.Mesh(
+    new THREE.BoxGeometry(62, 1.4, 276),
+    new THREE.MeshStandardMaterial({ color: '#e6cf97', roughness: 1 })
+  );
+  beach.position.y = -2.1;
+  runway.add(beach);
+
+  const strip = new THREE.Mesh(
+    new THREE.BoxGeometry(18, 0.3, 170),
+    new THREE.MeshStandardMaterial({ color: '#4a5563', roughness: 1 })
+  );
+  strip.position.y = 0.05;
+  runway.add(strip);
+
+  const lineMat = new THREE.MeshStandardMaterial({ color: '#f5f7fa', roughness: 0.8 });
+  for (let z = -76; z <= 76; z += 14) {
+    const d = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.06, 7), lineMat);
+    d.position.set(0, 0.22, z);
+    runway.add(d);
+  }
+  const edgeMat = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.8 });
+  for (const sx of [-8.4, 8.4]) {
+    const e = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.06, 170), edgeMat);
+    e.position.set(sx, 0.22, 0);
+    runway.add(e);
+  }
+  const lightMat = new THREE.MeshBasicMaterial({ color: '#8bff9a' });
+  for (let z = -70; z <= 70; z += 20) {
+    for (const sx of [-10.6, 10.6]) {
+      const l = new THREE.Mesh(new THREE.BoxGeometry(0.8, 0.5, 0.8), lightMat);
+      l.position.set(sx, 0.3, z);
+      runway.add(l);
+    }
+  }
+}
+runway.position.set(0, 0, -420);
+scene.add(runway);
+
+/* ---------------- UI state ---------------- */
+function setState(s) {
+  GAME.state = s;
+  document.body.dataset.state = s;
+  if (s !== 'playing') firePointers.clear();
+  updateButtons();
+}
+
+function updateButtons() {
+  const s = GAME.state;
+  const ready = GAME.fuel >= 99.4 && GAME.health >= 99.4;
+  if (s === 'playing') {
+    btnLand.disabled = false;
+    btnLand.classList.remove('ready');
+    landText.textContent = 'LAND';
+    landIcon.textContent = '🛬';
+  } else if (s === 'landing' || s === 'rollout') {
+    btnLand.disabled = true;
+    btnLand.classList.remove('ready');
+    landText.textContent = 'LANDING';
+    landIcon.textContent = '🛬';
+  } else if (s === 'landed') {
+    btnLand.disabled = !ready;
+    btnLand.classList.toggle('ready', ready);
+    landText.textContent = ready ? 'TAKE OFF' : 'REFUEL';
+    landIcon.textContent = ready ? '🛫' : '⛽';
+  } else if (s === 'takeoff') {
+    btnLand.disabled = true;
+    btnLand.classList.remove('ready');
+    landText.textContent = 'TAKEOFF';
+    landIcon.textContent = '🛫';
+  } else {
+    btnLand.disabled = true;
+    btnLand.classList.remove('ready');
+    landText.textContent = 'LAND';
+    landIcon.textContent = '🛬';
+  }
+  btnFire.disabled = s !== 'playing';
+}
+
+function showScreen(name) {
+  ['start', 'pause', 'over'].forEach((k) => screens[k].classList.toggle('hidden', k !== name));
+}
+
+let toastTimer = 0;
+function showToast(text, ms) {
+  toastEl.textContent = text;
+  toastEl.classList.add('show');
+  toastTimer = (ms || 1700) / 1000;
+}
+
+function updateHud() {
+  scoreEl.textContent = String(GAME.score);
+  fuelFill.style.width = clamp(GAME.fuel, 0, 100).toFixed(1) + '%';
+  healthFill.style.width = clamp(GAME.health, 0, 100).toFixed(1) + '%';
+  fuelFill.classList.toggle('low', GAME.fuel < 25);
+  healthFill.classList.toggle('low', GAME.health < 30);
+  altEl.textContent = String(Math.round(plane.y * 35 + 120));
+  spdEl.textContent = String(Math.round(GAME.speed * 11));
+  targetEl.textContent = String(enemies.length);
+}
+
+/* ---------------- game flow ---------------- */
+function loadBest() {
+  try { GAME.best = parseInt(localStorage.getItem(STORE_BEST) || '0', 10) || 0; }
+  catch (e) { GAME.best = 0; }
+  startBestEl.textContent = String(GAME.best);
+}
+
+function saveBest() {
+  if (GAME.score > GAME.best) {
+    GAME.best = GAME.score;
+    try { localStorage.setItem(STORE_BEST, String(GAME.best)); } catch (e) {}
+  }
+}
+
+function clearWorld() {
+  while (enemies.length) scene.remove(enemies.pop().mesh);
+  while (bullets.length) scene.remove(bullets.pop().mesh);
+  while (sparks.length) scene.remove(sparks.pop().mesh);
+}
+
+function resetGame() {
+  clearWorld();
+  GAME.score = 0;
+  GAME.health = 100;
+  GAME.fuel = 100;
+  GAME.speed = 60;
+  GAME.shake = 0;
+  GAME.fireCooldown = 0;
+  GAME.spawnTimer = 1.0;
+  GAME.ready = false;
+  GAME.lowFuelWarned = false;
+  GAME.landedT = 0;
+  plane.x = 0; plane.y = 12; plane.z = 0;
+  plane.targetX = 0; plane.targetY = 12;
+  plane.roll = 0; plane.pitch = 0; plane.yaw = 0;
+  gearT = 0;
+  runway.position.z = plane.z - 460;
+  updateHud();
+}
+
+function startGame() {
+  resetGame();
+  showScreen(null);
+  setState('playing');
+  updateHud();
+  sfx.start();
+  showToast('Drag to fly. Hold FIRE to shoot.', 2200);
+}
+
+function pauseGame() {
+  if (GAME.state !== 'playing') return;
+  GAME.pausedFrom = GAME.state;
+  setState('paused');
+  fireHeldState();
+  showScreen('pause');
+}
+
+function resumeGame() {
+  if (GAME.state !== 'paused') return;
+  setState(GAME.pausedFrom || 'playing');
+  showScreen(null);
+}
+
+function goMenu() {
+  clearWorld();
+  showScreen('start');
+  setState('start');
+  plane.x = 0; plane.y = 12; plane.z = 0;
+  plane.targetX = 0; plane.targetY = 12;
+  plane.yaw = 0;
+  gearT = 0;
+  GAME.fuel = 100; GAME.health = 100; GAME.score = 0;
+  runway.position.z = plane.z - 460;
+  updateHud();
+}
+
+function endGame(crashed) {
+  saveBest();
+  setState('over');
+  finalScoreEl.textContent = String(GAME.score);
+  finalBestEl.textContent = String(GAME.best);
+  startBestEl.textContent = String(GAME.best);
+  overTitleEl.textContent = crashed ? 'Crashed!' : 'Flight Over';
+  showScreen('over');
+  if (crashed) sfx.crash(); else sfx.land();
+  fireHeldState();
+}
+
+function startLanding(auto) {
+  if (GAME.state !== 'playing') return;
+  runway.position.z = plane.z - 330;
+  GAME.speed = Math.max(GAME.speed, 64);
+  GAME.landStartY = plane.y;
+  GAME.landStartDist = Math.max(80, plane.z - (runway.position.z + 60));
+  while (enemies.length) {
+    const e = enemies[enemies.length - 1];
+    explosion(e.mesh.position.x, e.mesh.position.y, e.mesh.position.z, 0.6);
+    scene.remove(enemies.pop().mesh);
+  }
+  setState('landing');
+  showToast(auto ? 'Out of fuel! Landing now…' : 'Landing…', 2000);
+  sfx.touchdown();
+}
+
+function takeOff() {
+  if (GAME.state !== 'landed' || !(GAME.fuel >= 99.4 && GAME.health >= 99.4)) return;
+  GAME.speed = 0;
+  setState('takeoff');
+  showToast('Taking off!', 1600);
+  sfx.takeoff();
+}
+
+function damage(amount) {
+  GAME.health = Math.max(0, GAME.health - amount);
+  GAME.shake = 0.55;
+  flashEl.classList.add('on');
+  setTimeout(() => flashEl.classList.remove('on'), 90);
+  updateHud();
+  if (navigator.vibrate) { try { navigator.vibrate(70); } catch (e) {} }
+  if (GAME.health <= 0) {
+    explosion(plane.x, plane.y, plane.z, 1.8);
+    endGame(true);
+  }
+}
+
+/* ---------------- update ---------------- */
+function updatePlaneVisual(dt) {
+  planeGroup.position.set(plane.x, plane.y, plane.z);
+  planeGroup.rotation.y = lerp(planeGroup.rotation.y, plane.yaw, Math.min(1, dt * 6));
+  planeGroup.rotation.z = lerp(planeGroup.rotation.z, plane.roll, Math.min(1, dt * 8));
+  planeGroup.rotation.x = lerp(planeGroup.rotation.x, plane.pitch, Math.min(1, dt * 8));
+
+  // landing gear: down on the ground, up in the air
+  const gear = planeGroup.userData.gear;
+  if (gear) {
+    const s = GAME.state;
+    const wantDown = s === 'landed' || s === 'rollout' || s === 'landing' || (s === 'takeoff' && plane.y < 6.5);
+    gearT += ((wantDown ? 1 : 0) - gearT) * Math.min(1, dt * 3.5);
+    gear.visible = gearT > 0.03;
+    gear.position.y = (1 - gearT) * 1.9;
+    gear.scale.setScalar(0.8 + gearT * 0.2);
+  }
+  const jets = planeGroup.userData.jets || [];
+  for (let i = 0; i < jets.length; i++) {
+    const f = jets[i];
+    f.scale.z = 0.7 + Math.random() * 0.7;
+    f.scale.x = f.scale.y = 0.85 + Math.random() * 0.3;
+  }
+}
+
+function updateScenery(dt) {
+  for (const c of clouds) {
+    if (c.position.z > plane.z + 160) placeCloud(c);
+  }
+  for (const h of hills) {
+    if (h.position.z > plane.z + 260) placeHill(h);
+  }
+  for (const t of trees) {
+    if (t.position.z > plane.z + 160) placeTree(t);
+  }
+  ground.position.set(plane.x * 0.2, 0, plane.z);
+  sky.position.copy(camera.position);
+  sunDisc.position.set(camera.position.x + 150, 92, camera.position.z - 720);
+  sunLight.position.set(plane.x + 70, plane.y + 55, plane.z + 45);
+  sunTarget.position.set(plane.x, plane.y, plane.z);
+}
+
+function updateFlying(dt) {
+  GAME.speed = 58 + Math.min(22, GAME.score * 0.03);
+  plane.z -= GAME.speed * dt;
+
+  let kx = 0, ky = 0;
+  if (keys.left) kx -= 1;
+  if (keys.right) kx += 1;
+  if (keys.up) ky += 1;
+  if (keys.down) ky -= 1;
+  if (kx) plane.targetX += kx * 34 * dt;
+  if (ky) plane.targetY += ky * 22 * dt;
+
+  plane.targetX = clamp(plane.targetX, -22, 22);
+  plane.targetY = clamp(plane.targetY, 4.5, 20);
+
+  const px = plane.x;
+  const py = plane.y;
+  plane.x += (plane.targetX - plane.x) * Math.min(1, dt * 4.5);
+  plane.y += (plane.targetY - plane.y) * Math.min(1, dt * 4.0);
+
+  const vx = (plane.x - px) / Math.max(dt, 0.001);
+  const vy = (plane.y - py) / Math.max(dt, 0.001);
+  plane.roll = clamp(-vx * 0.05, -0.75, 0.75);
+  plane.pitch = clamp(vy * 0.035, -0.4, 0.4);
+  plane.yaw = clamp(-vx * 0.028, -0.55, 0.55);
+
+  // fuel
+  if (GAME.fuel > 0) {
+    GAME.fuel = Math.max(0, GAME.fuel - dt * 1.05);
+    if (GAME.fuel < 25 && !GAME.lowFuelWarned) {
+      GAME.lowFuelWarned = true;
+      showToast('Low fuel! Press LAND to refuel.', 2200);
+    }
+    if (GAME.fuel <= 0) {
+      startLanding(true);
+      return;
     }
   }
 
-  function updateHud() {
-    scoreEl.textContent = String(score);
-    var s = '';
-    for (var i = 0; i < maxHearts; i++) s += i < hearts ? '❤️' : '🤍';
-    heartsEl.textContent = s;
+  // shooting
+  GAME.fireCooldown = Math.max(0, GAME.fireCooldown - dt);
+  if (isFiring()) shoot();
+
+  // enemies
+  GAME.spawnTimer -= dt;
+  if (GAME.spawnTimer <= 0) {
+    spawnEnemy();
+    GAME.spawnTimer = Math.max(0.55, 1.35 - GAME.score * 0.004) * rand(0.85, 1.25);
   }
 
-  function resetGame() {
-    score = 0;
-    hearts = maxHearts;
-    entities = [];
-    particles = [];
-    spawnTimer = 0.9;
-    shake = 0;
-    plane.x = W * 0.26;
-    plane.y = H * 0.5;
-    plane.vx = 0;
-    plane.vy = 0;
-    plane.prevY = plane.y;
-    plane.invuln = 0;
-    pointer.active = false;
+  for (let i = enemies.length - 1; i >= 0; i--) {
+    const e = enemies[i];
+    const p = e.mesh.position;
+    p.z += e.speed * dt;
+    p.x += (plane.x - p.x) * Math.min(1, dt * 0.55);
+    p.y += (plane.y - p.y) * Math.min(1, dt * 0.55);
+    p.y += Math.sin(performance.now() * 0.0016 + e.sway) * dt * 1.4;
+    e.mesh.rotation.z = Math.sin(performance.now() * 0.002 + e.sway) * 0.25;
+
+    const dx = p.x - plane.x, dy = p.y - plane.y, dz = p.z - plane.z;
+    if (dx * dx + dy * dy + dz * dz < 10) {
+      removeEnemy(i, true);
+      damage(e.big ? 34 : 22);
+      if (GAME.state !== 'playing') return;
+      sfx.hit();
+      continue;
+    }
+    if (p.z > plane.z + 14) removeEnemy(i, false);
+  }
+
+  // bullets
+  for (let i = bullets.length - 1; i >= 0; i--) {
+    const b = bullets[i];
+    const p = b.mesh.position;
+    p.z -= 250 * dt;
+    let dead = p.z < plane.z - 420;
+
+    if (!dead) {
+      for (let j = enemies.length - 1; j >= 0; j--) {
+        const e = enemies[j];
+        const q = e.mesh.position;
+        if (
+          Math.abs(p.x - q.x) < e.radius &&
+          Math.abs(p.y - q.y) < e.radius &&
+          Math.abs(p.z - q.z) < 3
+        ) {
+          e.hp -= 1;
+          GAME.score += 1; // one point for every hit
+          updateHud();
+          if (e.hp <= 0) {
+            GAME.score += e.points;
+            explosion(q.x, q.y, q.z, e.big ? 1.4 : 1);
+            sfx.boom();
+            removeEnemy(j, false);
+            updateHud();
+          } else {
+            explosion(q.x, q.y, q.z, 0.45);
+          }
+          dead = true;
+          break;
+        }
+      }
+    }
+    if (dead) {
+      scene.remove(b.mesh);
+      bullets.splice(i, 1);
+    }
+  }
+
+  // runway recycle (always ahead)
+  if (plane.z < runway.position.z - 210) runway.position.z -= 640;
+}
+
+function updateLanding(dt) {
+  const touchZ = runway.position.z + 60;
+
+  plane.z -= GAME.speed * dt;
+  plane.x += (0 - plane.x) * Math.min(1, dt * 2.6);
+  plane.targetX = 0;
+  plane.roll = clamp((0 - plane.x) * 0.03, -0.3, 0.3);
+  plane.yaw += (0 - plane.yaw) * Math.min(1, dt * 2);
+
+  const distZ = plane.z - touchZ;
+  const slope = clamp(distZ / GAME.landStartDist, 0, 1);
+  const glideY = 2.0 + Math.max(0, GAME.landStartY - 2.0) * slope;
+  plane.y += (glideY - plane.y) * Math.min(1, dt * 3.0);
+  plane.pitch = clamp((glideY - plane.y) * 0.06 - 0.04, -0.3, 0.2);
+
+  if (distZ <= 0.4) {
+    plane.z = touchZ;
+    plane.x = clamp(plane.x, -5, 5);
+    plane.y = LAND_Y;
+    plane.pitch = 0.12;
+    GAME.speed = 62;
+    GAME.shake = 0.3;
+    setState('rollout');
+    sfx.touchdown();
+    showToast('Touchdown!', 1400);
+    if (navigator.vibrate) { try { navigator.vibrate(40); } catch (e) {} }
+  }
+}
+
+function updateRollout(dt) {
+  GAME.speed = Math.max(0, GAME.speed - 26 * dt);
+  plane.z -= GAME.speed * dt;
+  plane.y = LAND_Y;
+  plane.roll = 0;
+  plane.yaw = 0;
+  plane.pitch = lerp(plane.pitch, 0, Math.min(1, dt * 5));
+  if (GAME.speed <= 0.2) {
+    GAME.speed = 0;
+    GAME.landedT = 0;
+    setState('landed');
+    showToast('Refueling and repairing…', 1800);
+    sfx.land();
+  }
+}
+
+function updateLanded(dt) {
+  plane.y = LAND_Y;
+  GAME.landedT += dt;
+  GAME.fuel = Math.min(100, GAME.fuel + 45 * dt);
+  GAME.health = Math.min(100, GAME.health + 45 * dt);
+  const readyNow = GAME.fuel >= 99.4 && GAME.health >= 99.4;
+  if (readyNow) {
+    GAME.fuel = 100;
+    GAME.health = 100;
+  }
+  if (readyNow && !GAME.ready) {
+    GAME.ready = true;
+    sfx.ready();
+    showToast('Fuel 100% · Repairs 100% — press TAKE OFF', 2600);
+  }
+  updateButtons();
+}
+
+function updateTakeoff(dt) {
+  GAME.speed = Math.min(76, GAME.speed + 30 * dt);
+  plane.z -= GAME.speed * dt;
+  const lift = smooth(clamp((GAME.speed - 30) / 42, 0, 1));
+  plane.y = lerp(LAND_Y, 12, lift);
+  plane.pitch = 0.1 * (1 - lift);
+  plane.yaw = 0;
+  if (GAME.speed > 73 && plane.y > 11.5) {
+    plane.y = 12;
+    plane.targetY = 12;
+    plane.targetX = plane.x;
+    plane.pitch = 0;
+    setState('playing');
+    showToast('Good flying!', 1400);
+  }
+}
+
+function updateSparks(dt) {
+  for (let i = sparks.length - 1; i >= 0; i--) {
+    const p = sparks[i];
+    p.age += dt;
+    if (p.age >= p.life) {
+      scene.remove(p.mesh);
+      sparks.splice(i, 1);
+      continue;
+    }
+    p.mesh.position.x += p.vx * dt;
+    p.mesh.position.y += p.vy * dt;
+    p.mesh.position.z += p.vz * dt;
+    p.vy -= 26 * dt;
+    const k = 1 - p.age / p.life;
+    p.mesh.scale.setScalar(Math.max(0.05, k));
+  }
+}
+
+function updateCamera(dt) {
+  const s = GAME.state;
+  const lowCam = s === 'landed' || s === 'rollout' || s === 'takeoff' || s === 'landing';
+  const back = lowCam ? 13 : 13.5;
+  const up = lowCam ? 4.6 : 4.2;
+  const side = plane.x * 0.55;
+
+  const tx = side;
+  const ty = plane.y + up;
+  const tz = plane.z + back;
+
+  const k = 1 - Math.exp(-dt * (s === 'landing' || s === 'takeoff' ? 4 : 6));
+  camera.position.x += (tx - camera.position.x) * k;
+  camera.position.y += (ty - camera.position.y) * k;
+  camera.position.z += (tz - camera.position.z) * k;
+
+  if (GAME.shake > 0) {
+    const a = GAME.shake * 0.9;
+    camera.position.x += rand(-a, a);
+    camera.position.y += rand(-a, a);
+  }
+  camera.lookAt(plane.x * 0.8, plane.y + (lowCam ? 0.7 : 0.4), plane.z - 16);
+}
+
+function update(dt) {
+  GAME.hudTimer -= dt;
+  if (GAME.hudTimer <= 0) {
+    GAME.hudTimer = 0.1;
     updateHud();
   }
 
-  function startGame() {
-    resetGame();
-    state = 'playing';
-    showScreen(null);
-    sfx.start();
+  if (toastTimer > 0) {
+    toastTimer -= dt;
+    if (toastTimer <= 0) toastEl.classList.remove('show');
   }
 
-  function pauseGame() {
-    if (state !== 'playing') return;
-    state = 'paused';
-    pointer.active = false;
-    showScreen('pause');
+  if (GAME.shake > 0) GAME.shake = Math.max(0, GAME.shake - dt * 2.2);
+
+  const s = GAME.state;
+
+  if (s === 'start') {
+    plane.z -= 42 * dt;
+    plane.y = 12 + Math.sin(performance.now() * 0.0012) * 0.6;
+    plane.roll = Math.sin(performance.now() * 0.0009) * 0.12;
+    plane.pitch = 0;
+    updatePlaneVisual(dt);
+    updateScenery(dt);
+    updateSparks(dt);
+    updateCamera(dt);
+    if (plane.z < runway.position.z - 230) runway.position.z -= 640;
+  } else if (s === 'playing') {
+    updateFlying(dt);
+    updatePlaneVisual(dt);
+    updateScenery(dt);
+    updateSparks(dt);
+    updateCamera(dt);
+  } else if (s === 'landing') {
+    updateLanding(dt);
+    updatePlaneVisual(dt);
+    updateScenery(dt);
+    updateSparks(dt);
+    updateCamera(dt);
+  } else if (s === 'rollout') {
+    updateRollout(dt);
+    updatePlaneVisual(dt);
+    updateScenery(dt);
+    updateSparks(dt);
+    updateCamera(dt);
+  } else if (s === 'landed') {
+    updateLanded(dt);
+    updatePlaneVisual(dt);
+    updateScenery(dt);
+    updateSparks(dt);
+    updateCamera(dt);
+  } else if (s === 'takeoff') {
+    updateTakeoff(dt);
+    updatePlaneVisual(dt);
+    updateScenery(dt);
+    updateSparks(dt);
+    updateCamera(dt);
+  } else {
+    // paused / over keep the last view, only particles settle
+    updateSparks(dt);
   }
+}
 
-  function resumeGame() {
-    if (state !== 'paused') return;
-    state = 'playing';
-    showScreen(null);
-  }
-
-  function endGame() {
-    state = 'over';
-    saveBest();
-    finalScoreEl.textContent = String(score);
-    finalBestEl.textContent = String(best);
-    startBestEl.textContent = String(best);
-    showScreen('over');
-    sfx.over();
-  }
-
-  function goMenu() {
-    state = 'start';
-    plane.x = W * 0.5;
-    plane.y = H * 0.62;
-    plane.vx = 0;
-    plane.vy = 0;
-    showScreen('start');
-  }
-
-  /* ---------------- Spawning ---------------- */
-  function spawn() {
-    var r = Math.random();
-    var type;
-    if (hearts < maxHearts && r > 0.88) type = 'heart';
-    else if (r > 0.66) type = 'bird';
-    else if (r > 0.56) type = 'balloon';
-    else type = 'star';
-
-    var y = H * (0.16 + Math.random() * 0.7);
-    var size = type === 'bird' ? 17 : (type === 'heart' ? 15 : 15);
-
-    entities.push({
-      type: type,
-      x: W + 60,
-      y: y,
-      r: size * S,
-      phase: Math.random() * Math.PI * 2,
-      baseY: y,
-      taken: false
-    });
-  }
-
-  function spawnParticles(x, y, color, count) {
-    for (var i = 0; i < count; i++) {
-      var a = Math.random() * Math.PI * 2;
-      var sp = (40 + Math.random() * 130) * S;
-      particles.push({
-        x: x, y: y,
-        vx: Math.cos(a) * sp,
-        vy: Math.sin(a) * sp,
-        life: 0.5 + Math.random() * 0.4,
-        age: 0,
-        color: color,
-        size: (2 + Math.random() * 3) * S
-      });
-    }
-  }
-
-  /* ---------------- Update ---------------- */
-  function speedNow() {
-    return (0.20 + Math.min(score, 260) * 0.00085) * W;
-  }
-
-  function update(dt) {
-    time += dt;
-    var spd = speedNow();
-
-    // background clouds
-    for (var c = 0; c < clouds.length; c++) {
-      var cl = clouds[c];
-      cl.x -= spd * cl.depth * dt;
-      if (cl.x < -140 * S) {
-        cl.x = W + 120 * S;
-        cl.y = H * (0.08 + Math.random() * 0.8);
-      }
-    }
-
-    if (state === 'playing' || state === 'start') {
-      updatePlane(dt, spd);
-    }
-
-    if (state !== 'playing') {
-      updateParticles(dt);
-      if (state === 'start') {
-        // gentle idle drift for the menu plane
-        plane.tilt = Math.sin(time * 1.4) * 0.08;
-        plane.y = H * 0.62 + Math.sin(time * 1.4) * 10 * S;
-      }
-      return;
-    }
-
-    // spawn
-    spawnTimer -= dt;
-    if (spawnTimer <= 0) {
-      spawn();
-      var gap = Math.max(0.42, 0.95 - score * 0.0018);
-      spawnTimer = gap * (0.75 + Math.random() * 0.6);
-    }
-
-    // entities
-    for (var i = entities.length - 1; i >= 0; i--) {
-      var e = entities[i];
-      var v = spd * (e.type === 'bird' ? 1.25 : 1);
-      e.x -= v * dt;
-      if (e.type === 'bird') {
-        e.y = e.baseY + Math.sin(time * 4 + e.phase) * 26 * S;
-      } else if (e.type === 'balloon') {
-        e.y = e.baseY + Math.sin(time * 2 + e.phase) * 12 * S;
-      }
-
-      if (!e.taken && plane.invuln <= 0 && hits(plane, e)) {
-        e.taken = true;
-        if (e.type === 'star') {
-          score += 1;
-          spawnParticles(e.x, e.y, '#ffd23f', 10);
-          sfx.star();
-        } else if (e.type === 'balloon') {
-          score += 3;
-          spawnParticles(e.x, e.y, '#ff6b9d', 12);
-          sfx.star();
-        } else if (e.type === 'heart') {
-          if (hearts < maxHearts) hearts += 1; else score += 2;
-          spawnParticles(e.x, e.y, '#ff5a6e', 12);
-          sfx.heart();
-        } else {
-          hearts -= 1;
-          plane.invuln = 1.6;
-          shake = 14 * S;
-          spawnParticles(e.x, e.y, '#8a5a3b', 14);
-          sfx.hit();
-          if (navigator.vibrate) { try { navigator.vibrate(60); } catch (err) {} }
-          if (hearts <= 0) { hearts = 0; updateHud(); endGame(); }
-        }
-        updateHud();
-      }
-
-      if (e.x < -80 * S || e.taken) {
-        if (e.taken) entities.splice(i, 1);
-        else if (e.x < -80 * S) entities.splice(i, 1);
-      }
-    }
-
-    if (plane.invuln > 0) plane.invuln -= dt;
-    if (shake > 0) shake = Math.max(0, shake - dt * 40 * S);
-
-    updateParticles(dt);
-  }
-
-  function hits(a, e) {
-    var dx = a.x - e.x;
-    var dy = a.y - e.y;
-    var rr = a.r * 0.78 + e.r * 0.85;
-    return dx * dx + dy * dy < rr * rr;
-  }
-
-  function updatePlane(dt, spd) {
-    plane.prevY = plane.y;
-    var kx = 0, ky = 0;
-
-    if (pointer.active) {
-      kx = pointer.x;
-      ky = pointer.y;
-      var f = Math.min(1, dt * 10);
-      plane.x += (kx - plane.x) * f;
-      plane.y += (ky - plane.y) * f;
-      plane.vx = (kx - plane.x) * 6;
-      plane.vy = (ky - plane.y) * 6;
-    } else {
-      var ax = 0, ay = 0;
-      if (keys.left) ax -= 1;
-      if (keys.right) ax += 1;
-      if (keys.up) ay -= 1;
-      if (keys.down) ay += 1;
-      var targetVx = ax * W * 0.6;
-      var targetVy = ay * W * 0.6;
-      var fk = Math.min(1, dt * 9);
-      plane.vx += (targetVx - plane.vx) * fk;
-      plane.vy += (targetVy - plane.vy) * fk;
-      plane.x += plane.vx * dt;
-      plane.y += plane.vy * dt;
-      if (Math.abs(plane.vx) < 2) plane.vx = 0;
-      if (Math.abs(plane.vy) < 2) plane.vy = 0;
-    }
-
-    plane.x = clamp(plane.x, plane.r, W - plane.r);
-    plane.y = clamp(plane.y, plane.r + 58, H - plane.r - 6);
-
-    var dy = plane.y - plane.prevY;
-    var target = clamp(dy / Math.max(dt, 0.001) * 0.0016, -0.42, 0.42);
-    plane.tilt += (target - plane.tilt) * Math.min(1, dt * 12);
-  }
-
-  function updateParticles(dt) {
-    for (var i = particles.length - 1; i >= 0; i--) {
-      var p = particles[i];
-      p.age += dt;
-      if (p.age >= p.life) { particles.splice(i, 1); continue; }
-      p.x += p.vx * dt;
-      p.y += p.vy * dt;
-      p.vy += 180 * S * dt;
-      p.vx *= Math.pow(0.2, dt);
-    }
-  }
-
-  /* ---------------- Draw ---------------- */
-  function drawBackground() {
-    ctx.fillStyle = bgGrad;
-    ctx.fillRect(0, 0, W, H);
-
-    // sun
-    var sunX = W * 0.8, sunY = H * 0.13, sunR = Math.min(W, H) * 0.085;
-    var glow = ctx.createRadialGradient(sunX, sunY, sunR * 0.3, sunX, sunY, sunR * 3.2);
-    glow.addColorStop(0, 'rgba(255,244,180,0.95)');
-    glow.addColorStop(0.4, 'rgba(255,236,150,0.35)');
-    glow.addColorStop(1, 'rgba(255,236,150,0)');
-    ctx.fillStyle = glow;
-    ctx.beginPath();
-    ctx.arc(sunX, sunY, sunR * 3.2, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = '#fff6c4';
-    ctx.beginPath();
-    ctx.arc(sunX, sunY, sunR, 0, Math.PI * 2);
-    ctx.fill();
-
-    // clouds (parallax)
-    for (var i = 0; i < clouds.length; i++) {
-      var c = clouds[i];
-      drawCloud(c.x, c.y, c.s, c.alpha);
-    }
-
-    // ground hills
-    var base = H * 0.9;
-    ctx.fillStyle = 'rgba(120, 200, 150, 0.85)';
-    ctx.beginPath();
-    ctx.moveTo(0, H);
-    var off = (time * 26 * S) % 240;
-    for (var x = -240; x < W + 240; x += 12) {
-      var y = base + Math.sin((x + off) * 0.011) * 26 * S + Math.sin((x + off) * 0.004) * 16 * S;
-      ctx.lineTo(x, y);
-    }
-    ctx.lineTo(W, H);
-    ctx.closePath();
-    ctx.fill();
-
-    ctx.fillStyle = 'rgba(70, 170, 120, 0.9)';
-    ctx.beginPath();
-    ctx.moveTo(0, H);
-    var off2 = (time * 46 * S) % 200;
-    for (var x2 = -200; x2 < W + 200; x2 += 12) {
-      var y2 = H * 0.955 + Math.sin((x2 + off2) * 0.016) * 18 * S;
-      ctx.lineTo(x2, y2);
-    }
-    ctx.lineTo(W, H);
-    ctx.closePath();
-    ctx.fill();
-  }
-
-  function drawCloud(x, y, s, alpha) {
-    ctx.save();
-    ctx.globalAlpha = alpha;
-    ctx.fillStyle = '#ffffff';
-    var r = 34 * s;
-    ctx.beginPath();
-    ctx.arc(x - r * 0.9, y + r * 0.15, r * 0.62, 0, Math.PI * 2);
-    ctx.arc(x, y - r * 0.28, r * 0.85, 0, Math.PI * 2);
-    ctx.arc(x + r * 1.0, y + r * 0.1, r * 0.66, 0, Math.PI * 2);
-    ctx.arc(x + r * 0.1, y + r * 0.42, r * 0.7, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.restore();
-  }
-
-  function starPath(x, y, outer, inner, points, rot) {
-    ctx.beginPath();
-    for (var i = 0; i < points * 2; i++) {
-      var rad = (i % 2 === 0) ? outer : inner;
-      var a = (Math.PI / points) * i + (rot || 0);
-      var px = x + Math.cos(a) * rad;
-      var py = y + Math.sin(a) * rad;
-      if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
-    }
-    ctx.closePath();
-  }
-
-  function drawStar(x, y, r, rot, color) {
-    ctx.save();
-    ctx.shadowColor = 'rgba(255, 205, 40, .75)';
-    ctx.shadowBlur = 12 * S;
-    ctx.fillStyle = color || '#ffd23f';
-    starPath(x, y, r, r * 0.46, 5, rot);
-    ctx.fill();
-    ctx.restore();
-    ctx.strokeStyle = 'rgba(214, 150, 0, .85)';
-    ctx.lineWidth = Math.max(1.4, r * 0.13);
-    starPath(x, y, r, r * 0.46, 5, rot);
-    ctx.stroke();
-  }
-
-  function drawBird(x, y, r, flap, rot) {
-    ctx.save();
-    ctx.translate(x, y);
-    ctx.rotate((rot || 0) * 0.1);
-    ctx.fillStyle = '#7a5236';
-    // body
-    ctx.beginPath();
-    ctx.ellipse(0, 0, r * 0.85, r * 0.62, 0, 0, Math.PI * 2);
-    ctx.fill();
-    // wings
-    var w = Math.sin(flap) * r * 0.85;
-    ctx.fillStyle = '#8f6343';
-    ctx.beginPath();
-    ctx.moveTo(-r * 0.15, -r * 0.2);
-    ctx.quadraticCurveTo(-r * 0.5, -r * 0.9 - w, r * 0.55, -r * 0.75 - w);
-    ctx.quadraticCurveTo(r * 0.1, -r * 0.25, -r * 0.15, -r * 0.2);
-    ctx.fill();
-    // beak
-    ctx.fillStyle = '#ffb703';
-    ctx.beginPath();
-    ctx.moveTo(r * 0.72, -r * 0.1);
-    ctx.lineTo(r * 1.15, r * 0.02);
-    ctx.lineTo(r * 0.72, r * 0.16);
-    ctx.closePath();
-    ctx.fill();
-    // eye
-    ctx.fillStyle = '#fff';
-    ctx.beginPath();
-    ctx.arc(r * 0.42, -r * 0.2, r * 0.17, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = '#1b1b1b';
-    ctx.beginPath();
-    ctx.arc(r * 0.46, -r * 0.2, r * 0.09, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.restore();
-  }
-
-  function drawHeart(x, y, r, color) {
-    ctx.save();
-    ctx.translate(x, y);
-    ctx.scale(r / 16, r / 16);
-    ctx.fillStyle = color || '#ff5a6e';
-    ctx.beginPath();
-    ctx.moveTo(0, 12);
-    ctx.bezierCurveTo(-18, -2, -10, -16, 0, -8);
-    ctx.bezierCurveTo(10, -16, 18, -2, 0, 12);
-    ctx.closePath();
-    ctx.fill();
-    ctx.strokeStyle = 'rgba(180, 30, 55, .5)';
-    ctx.lineWidth = 2;
-    ctx.stroke();
-    ctx.restore();
-  }
-
-  function drawBalloon(x, y, r) {
-    ctx.save();
-    ctx.translate(x, y);
-    // string
-    ctx.strokeStyle = 'rgba(90,90,110,.6)';
-    ctx.lineWidth = Math.max(1, r * 0.08);
-    ctx.beginPath();
-    ctx.moveTo(0, r * 0.9);
-    ctx.quadraticCurveTo(r * 0.3, r * 1.4, 0, r * 1.9);
-    ctx.stroke();
-    // body
-    var g = ctx.createRadialGradient(-r * 0.3, -r * 0.35, r * 0.2, 0, 0, r * 1.15);
-    g.addColorStop(0, '#ffb3d1');
-    g.addColorStop(1, '#ff5f9e');
-    ctx.fillStyle = g;
-    ctx.beginPath();
-    ctx.ellipse(0, 0, r, r * 1.15, 0, 0, Math.PI * 2);
-    ctx.fill();
-    // knot
-    ctx.fillStyle = '#ff5f9e';
-    ctx.beginPath();
-    ctx.moveTo(-r * 0.16, r * 1.05);
-    ctx.lineTo(r * 0.16, r * 1.05);
-    ctx.lineTo(0, r * 1.3);
-    ctx.closePath();
-    ctx.fill();
-    ctx.restore();
-  }
-
-  function drawPlane(x, y, r, tilt, blink) {
-    ctx.save();
-    ctx.translate(x, y);
-    ctx.rotate(tilt);
-    ctx.globalAlpha = blink ? 0.45 : 1;
-
-    // shadow
-    ctx.save();
-    ctx.globalAlpha *= 0.18;
-    ctx.fillStyle = '#123c5c';
-    ctx.beginPath();
-    ctx.ellipse(r * 0.1, r * 1.25, r * 1.15, r * 0.28, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.restore();
-
-    // tail fin
-    ctx.fillStyle = '#e04b4b';
-    ctx.beginPath();
-    ctx.moveTo(-r * 0.75, -r * 0.1);
-    ctx.lineTo(-r * 1.25, -r * 0.95);
-    ctx.lineTo(-r * 0.42, -r * 0.35);
-    ctx.closePath();
-    ctx.fill();
-
-    // lower wing
-    ctx.fillStyle = '#d63e3e';
-    ctx.beginPath();
-    ctx.moveTo(-r * 0.1, r * 0.2);
-    ctx.lineTo(-r * 0.62, r * 1.05);
-    ctx.lineTo(r * 0.5, r * 0.32);
-    ctx.closePath();
-    ctx.fill();
-
-    // body
-    var bodyGrad = ctx.createLinearGradient(0, -r * 0.7, 0, r * 0.7);
-    bodyGrad.addColorStop(0, '#ff8181');
-    bodyGrad.addColorStop(1, '#e63f3f');
-    ctx.fillStyle = bodyGrad;
-    ctx.beginPath();
-    ctx.moveTo(-r * 1.05, 0);
-    ctx.quadraticCurveTo(-r * 0.4, -r * 0.62, r * 0.85, -r * 0.3);
-    ctx.quadraticCurveTo(r * 1.3, -r * 0.12, r * 1.32, 0);
-    ctx.quadraticCurveTo(r * 1.3, r * 0.12, r * 0.85, r * 0.3);
-    ctx.quadraticCurveTo(-r * 0.4, r * 0.62, -r * 1.05, 0);
-    ctx.closePath();
-    ctx.fill();
-
-    // stripe
-    ctx.fillStyle = 'rgba(255,255,255,.85)';
-    ctx.beginPath();
-    ctx.ellipse(-r * 0.15, -r * 0.05, r * 0.55, r * 0.11, 0, 0, Math.PI * 2);
-    ctx.fill();
-
-    // cockpit
-    ctx.fillStyle = '#bfe9ff';
-    ctx.beginPath();
-    ctx.ellipse(r * 0.55, -r * 0.12, r * 0.3, r * 0.2, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.strokeStyle = 'rgba(40, 90, 130, .5)';
-    ctx.lineWidth = Math.max(1, r * 0.06);
-    ctx.stroke();
-
-    // propeller
-    var spin = Math.sin(time * 40) * r * 0.5;
-    ctx.strokeStyle = 'rgba(60, 60, 70, .55)';
-    ctx.lineWidth = Math.max(2, r * 0.12);
-    ctx.beginPath();
-    ctx.moveTo(r * 1.3, -r * 0.55);
-    ctx.lineTo(r * 1.3, r * 0.55);
-    ctx.stroke();
-    ctx.strokeStyle = 'rgba(255,255,255,.35)';
-    ctx.lineWidth = Math.max(1, r * 0.06);
-    ctx.beginPath();
-    ctx.ellipse(r * 1.32, 0, r * 0.2, r * 0.62, 0, 0, Math.PI * 2);
-    ctx.stroke();
-
-    ctx.restore();
-  }
-
-  function drawEntities() {
-    for (var i = 0; i < entities.length; i++) {
-      var e = entities[i];
-      switch (e.type) {
-        case 'star':
-          drawStar(e.x, e.y, e.r, time * 1.6 + e.phase);
-          break;
-        case 'bird':
-          drawBird(e.x, e.y, e.r, time * 9 + e.phase);
-          break;
-        case 'heart':
-          drawHeart(e.x, e.y, e.r * 1.15);
-          break;
-        case 'balloon':
-          drawBalloon(e.x, e.y, e.r * 0.95);
-          break;
-      }
-    }
-  }
-
-  function drawParticles() {
-    for (var i = 0; i < particles.length; i++) {
-      var p = particles[i];
-      var a = 1 - p.age / p.life;
-      ctx.globalAlpha = Math.max(0, a);
-      ctx.fillStyle = p.color;
-      ctx.beginPath();
-      ctx.arc(p.x, p.y, p.size * (0.5 + a * 0.7), 0, Math.PI * 2);
-      ctx.fill();
-    }
-    ctx.globalAlpha = 1;
-  }
-
-  function render() {
-    ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
-    if (shake > 0) {
-      ctx.translate((Math.random() - 0.5) * shake, (Math.random() - 0.5) * shake);
-    }
-    drawBackground();
-    drawEntities();
-    var blink = plane.invuln > 0 && Math.floor(time * 12) % 2 === 0;
-    drawPlane(plane.x, plane.y, plane.r, plane.tilt, blink);
-    drawParticles();
-  }
-
-  /* ---------------- Loop ---------------- */
-  var last = 0;
-  function frame(ts) {
-    if (!last) last = ts;
-    var dt = Math.min(0.05, (ts - last) / 1000);
-    last = ts;
-    update(dt);
-    render();
-    requestAnimationFrame(frame);
-  }
-
-  /* ---------------- Input ---------------- */
-  function pointerPos(ev) {
-    var rect = canvas.getBoundingClientRect();
-    return {
-      x: clamp(ev.clientX - rect.left, 0, W),
-      y: clamp(ev.clientY - rect.top, 0, H)
-    };
-  }
-
-  canvas.addEventListener('pointerdown', function (ev) {
-    if (state !== 'playing') return;
-    var p = pointerPos(ev);
-    pointer.active = true;
-    pointer.x = p.x;
-    pointer.y = p.y;
-    if (canvas.setPointerCapture && ev.pointerId !== undefined) {
-      try { canvas.setPointerCapture(ev.pointerId); } catch (e) {}
-    }
-    audioCtx();
-    ev.preventDefault();
-  }, { passive: false });
-
-  canvas.addEventListener('pointermove', function (ev) {
-    if (!pointer.active || state !== 'playing') return;
-    var p = pointerPos(ev);
-    pointer.x = p.x;
-    pointer.y = p.y;
-    ev.preventDefault();
-  }, { passive: false });
-
-  function endPointer() {
-    pointer.active = false;
-  }
-  canvas.addEventListener('pointerup', endPointer);
-  canvas.addEventListener('pointercancel', endPointer);
-  canvas.addEventListener('pointerleave', endPointer);
-
-  window.addEventListener('keydown', function (ev) {
-    var k = ev.key;
-    if (k === 'ArrowLeft' || k === 'a' || k === 'A') { keys.left = true; pointer.active = false; ev.preventDefault(); }
-    if (k === 'ArrowRight' || k === 'd' || k === 'D') { keys.right = true; pointer.active = false; ev.preventDefault(); }
-    if (k === 'ArrowUp' || k === 'w' || k === 'W') { keys.up = true; pointer.active = false; ev.preventDefault(); }
-    if (k === 'ArrowDown' || k === 's' || k === 'S') { keys.down = true; pointer.active = false; ev.preventDefault(); }
-    if (k === ' ' || k === 'Enter') {
-      if (state === 'start' || state === 'over') startGame();
-      else if (state === 'playing') pauseGame();
-      else if (state === 'paused') resumeGame();
-      ev.preventDefault();
-    }
-    if (k === 'Escape' || k === 'p' || k === 'P') {
-      if (state === 'playing') pauseGame();
-      else if (state === 'paused') resumeGame();
-    }
-  });
-
-  window.addEventListener('keyup', function (ev) {
-    var k = ev.key;
-    if (k === 'ArrowLeft' || k === 'a' || k === 'A') keys.left = false;
-    if (k === 'ArrowRight' || k === 'd' || k === 'D') keys.right = false;
-    if (k === 'ArrowUp' || k === 'w' || k === 'W') keys.up = false;
-    if (k === 'ArrowDown' || k === 's' || k === 'S') keys.down = false;
-  });
-
-  /* ---------------- Buttons ---------------- */
-  document.getElementById('btn-play').addEventListener('click', function () { audioCtx(); startGame(); });
-  document.getElementById('btn-again').addEventListener('click', function () { startGame(); });
-  document.getElementById('btn-home').addEventListener('click', goMenu);
-  document.getElementById('btn-resume').addEventListener('click', resumeGame);
-  document.getElementById('btn-restart').addEventListener('click', function () { startGame(); });
-  document.getElementById('btn-menu').addEventListener('click', goMenu);
-  btnPause.addEventListener('click', function () {
-    if (state === 'playing') pauseGame();
-    else if (state === 'paused') resumeGame();
-  });
-  btnSound.addEventListener('click', function () {
-    muted = !muted;
-    try { localStorage.setItem(STORE_MUTE, muted ? '1' : '0'); } catch (e) {}
-    updateSoundIcon();
-    if (!muted) tone(880, 0, 0.1, 'triangle', 0.14);
-  });
-
-  document.addEventListener('visibilitychange', function () {
-    if (document.hidden) pauseGame();
-  });
-  window.addEventListener('blur', pauseGame);
-  window.addEventListener('resize', resize);
-  window.addEventListener('orientationchange', function () { setTimeout(resize, 120); });
-
-  /* ---------------- Boot ---------------- */
-  updateSoundIcon();
-  loadBest();
-  resize();
-  updateHud();
-  showScreen('start');
+/* ---------------- render loop ---------------- */
+let last = 0;
+function frame(ts) {
+  if (!last) last = ts;
+  const dt = Math.min(0.05, (ts - last) / 1000);
+  last = ts;
+  update(dt);
+  renderer.render(scene, camera);
   requestAnimationFrame(frame);
-})();
+}
+
+/* ---------------- input ---------------- */
+let steerId = null;
+let lastX = 0, lastY = 0;
+let steerMoved = 0;
+let steerTime = 0;
+let fireButtonDown = false;
+const firePointers = new Set();
+
+function isFiring() {
+  return fireButtonDown || firePointers.size > 0 || keys.fire;
+}
+
+function fireHeldState() {
+  fireButtonDown = false;
+  firePointers.clear();
+}
+
+canvas.addEventListener('pointerdown', (ev) => {
+  if (GAME.state !== 'playing') return;
+  ev.preventDefault();
+  audioCtx();
+
+  if (steerId === null) {
+    steerId = ev.pointerId;
+    lastX = ev.clientX;
+    lastY = ev.clientY;
+    steerMoved = 0;
+    steerTime = performance.now();
+    try { canvas.setPointerCapture(ev.pointerId); } catch (e) {}
+  } else {
+    firePointers.add(ev.pointerId);
+  }
+}, { passive: false });
+
+canvas.addEventListener('pointermove', (ev) => {
+  if (ev.pointerId !== steerId || GAME.state !== 'playing') return;
+  ev.preventDefault();
+  const dx = ev.clientX - lastX;
+  const dy = ev.clientY - lastY;
+  lastX = ev.clientX;
+  lastY = ev.clientY;
+  steerMoved += Math.abs(dx) + Math.abs(dy);
+
+  plane.targetX = clamp(plane.targetX + dx * 0.085, -22, 22);
+  plane.targetY = clamp(plane.targetY - dy * 0.075, 4.5, 20);
+}, { passive: false });
+
+function pointerEnd(ev) {
+  if (ev.pointerId === steerId) {
+    const quick = performance.now() - steerTime < 300;
+    if (quick && steerMoved < 18 && GAME.state === 'playing') shoot();
+    steerId = null;
+  }
+  firePointers.delete(ev.pointerId);
+}
+canvas.addEventListener('pointerup', pointerEnd);
+canvas.addEventListener('pointercancel', pointerEnd);
+canvas.addEventListener('pointerleave', pointerEnd);
+
+/* FIRE button: hold to shoot */
+btnFire.addEventListener('pointerdown', (ev) => {
+  ev.preventDefault();
+  audioCtx();
+  fireButtonDown = true;
+  try { btnFire.setPointerCapture(ev.pointerId); } catch (e) {}
+});
+function fireUp(ev) {
+  if (ev) ev.preventDefault();
+  fireButtonDown = false;
+}
+btnFire.addEventListener('pointerup', fireUp);
+btnFire.addEventListener('pointercancel', fireUp);
+btnFire.addEventListener('pointerleave', fireUp);
+btnFire.addEventListener('contextmenu', (ev) => ev.preventDefault());
+
+/* LAND / TAKE OFF */
+btnLand.addEventListener('click', () => {
+  audioCtx();
+  if (GAME.state === 'playing') startLanding(false);
+  else if (GAME.state === 'landed') {
+    if (GAME.fuel >= 99.4 && GAME.health >= 99.4) takeOff();
+    else showToast('Refueling… please wait', 1200);
+  }
+});
+
+/* keyboard */
+window.addEventListener('keydown', (ev) => {
+  const k = ev.key;
+  if (k === 'ArrowLeft' || k === 'a' || k === 'A') { keys.left = true; ev.preventDefault(); }
+  if (k === 'ArrowRight' || k === 'd' || k === 'D') { keys.right = true; ev.preventDefault(); }
+  if (k === 'ArrowUp' || k === 'w' || k === 'W') { keys.up = true; ev.preventDefault(); }
+  if (k === 'ArrowDown' || k === 's' || k === 'S') { keys.down = true; ev.preventDefault(); }
+  if (k === ' ') {
+    keys.fire = true;
+    ev.preventDefault();
+    if (GAME.state === 'start' || GAME.state === 'over') startGame();
+    else if (GAME.state === 'paused') resumeGame();
+  }
+  if (k === 'Enter') {
+    if (GAME.state === 'start' || GAME.state === 'over') startGame();
+    else if (GAME.state === 'landed') takeOff();
+    ev.preventDefault();
+  }
+  if (k === 'Escape' || k === 'p' || k === 'P') {
+    if (GAME.state === 'playing') pauseGame();
+    else if (GAME.state === 'paused') resumeGame();
+  }
+});
+
+window.addEventListener('keyup', (ev) => {
+  const k = ev.key;
+  if (k === 'ArrowLeft' || k === 'a' || k === 'A') keys.left = false;
+  if (k === 'ArrowRight' || k === 'd' || k === 'D') keys.right = false;
+  if (k === 'ArrowUp' || k === 'w' || k === 'W') keys.up = false;
+  if (k === 'ArrowDown' || k === 's' || k === 'S') keys.down = false;
+  if (k === ' ') keys.fire = false;
+});
+
+/* ---------------- buttons / system ---------------- */
+document.getElementById('btn-play').addEventListener('click', () => { audioCtx(); startGame(); });
+document.getElementById('btn-again').addEventListener('click', () => { audioCtx(); startGame(); });
+document.getElementById('btn-home').addEventListener('click', goMenu);
+document.getElementById('btn-resume').addEventListener('click', resumeGame);
+document.getElementById('btn-restart').addEventListener('click', () => startGame());
+document.getElementById('btn-menu').addEventListener('click', goMenu);
+btnPause.addEventListener('click', () => {
+  if (GAME.state === 'playing') pauseGame();
+  else if (GAME.state === 'paused') resumeGame();
+});
+btnSound.addEventListener('click', () => {
+  muted = !muted;
+  try { localStorage.setItem(STORE_MUTE, muted ? '1' : '0'); } catch (e) {}
+  updateSoundIcon();
+  if (!muted) tone(880, 0, 0.1, 'triangle', 0.13);
+});
+
+document.addEventListener('visibilitychange', () => { if (document.hidden) pauseGame(); });
+window.addEventListener('blur', pauseGame);
+
+/* ---------------- resize ---------------- */
+function resize() {
+  const w = canvas.clientWidth || window.innerWidth;
+  const h = canvas.clientHeight || window.innerHeight;
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  renderer.setSize(w, h, false);
+  camera.aspect = w / h;
+  camera.updateProjectionMatrix();
+}
+window.addEventListener('resize', resize);
+window.addEventListener('orientationchange', () => setTimeout(resize, 120));
+
+/* ---------------- boot ---------------- */
+updateSoundIcon();
+loadBest();
+updateHud();
+showScreen('start');
+setState('start');
+resize();
+camera.position.set(0, 16, 14);
+requestAnimationFrame(frame);

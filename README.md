@@ -1,55 +1,66 @@
-# Sky Flight ✈️
+# Sky Flight 3D ✈️
 
-A simple, cheerful airplane game for children and teenagers (ages 4 to 15).
+A 3D airplane game for children and teenagers (ages 5 to 20).
 
-Fly your plane, collect stars and stay away from the birds. No ads, no in-app purchases, no internet.
+Fly, shoot the targets that come at you, and land to refill fuel and repair the plane.
+No ads, no in-app purchases, no internet.
 
 ![Game icon](www/icons/icon-512.png)
 
 ## The game
 
-- **Control:** drag your finger on the screen. Or use the arrow keys / WASD.
-- **Goal:** collect stars and balloons. Stay away from birds.
-- **Lives:** three hearts. A floating heart gives one life back.
-- **Points:** star = 1, balloon = 3, extra heart = 2.
-- **Speed:** the game gets harder as your score grows.
+- **3D world:** a sunset sky over a blue sea, green islands and a runway island.
+- **Your plane:** an A-10 Thunderbolt II style attack jet, with a big gun and two engines.
+- **One finger flies:** drag one finger to move the plane.
+- **One finger shoots:** hold the **FIRE** button with a second finger, or tap the screen.
+- **Targets come at you:** enemy jets fly toward your fighter jet. Shoot them for points.
+- **Fuel:** fuel goes down while you fly. When it is empty the plane lands by itself.
+- **Land and take off:** press **LAND** to land on the runway. Press **TAKE OFF** to fly again.
+- **Repairs:** on the ground, fuel and health go back to 100%.
+- **Health:** a drone that hits the plane takes health away. At 0 the plane crashes.
 - **Record:** the best score is saved on the device.
+
+Keyboard (desktop): arrows or WASD to fly, Space to shoot, P or Esc to pause.
 
 ## Run it locally
 
 ```bash
 node tools/serve.js
 ```
-Then open http://127.0.0.1:5173. No dependency install is needed.
+
+Open http://127.0.0.1:5173. No dependency install is needed.
+
+The 3D renderer is three.js, kept in `www/vendor/three.module.min.js` (MIT license).
+The game loads it from the device, so it also works without internet.
 
 ## Build the icons
 
 ```bash
 node tools/make-icons.js
 ```
+
 Output: `resources/icon.png`, `resources/splash.png`, `www/icons/*.png`.
-The icon artwork is drawn by code, so you need no graphic tool.
 
-## Build the Android app
+## Google Play file (AAB)
 
-```bash
-npm install
-npm run icons
-npx cap add android
-node tools/patch-android-signing.js
-npx cap sync android
-npx cap open android      # Android Studio
-```
+The Google Play file is a signed **`.aab`**. Two ways to build it:
 
-The Google Play output is a signed release `AAB` (Android App Bundle).
-Full guide: [docs/publish-play.md](docs/publish-play.md) (in Persian)
+1. **GitHub Actions (no computer setup):** add the four signing secrets
+   (see [docs/publish-play.md](docs/publish-play.md)), then run the workflow
+   `.github/workflows/android-build.yml` (Actions tab > Android build).
+   The signed `sky-flight-release.aab` is in the run artifacts.
+   Push a tag like `v1.0.0` and the AAB is also attached to the GitHub release.
+2. **On your computer:** `npm install`, then `npx cap add android`,
+   `node tools/patch-android-signing.js`, `npx cap sync android`, and
+   `cd android && ./gradlew bundleRelease`.
 
-Automatic build: the workflow `.github/workflows/android-build.yml` (Actions tab > Android build).
+Without the signing secrets, the workflow builds a debug APK for testing.
+Full guide (in Persian): [docs/publish-play.md](docs/publish-play.md)
 
 ## Project layout
 
 ```
-www/           the game (HTML, CSS, JS, icons, privacy page)
+www/           the 3D game (HTML, CSS, JS, three.js, icons, privacy page)
 tools/         local server, icon builder, Android signing patch
 docs/          store listing text and publishing guide
 resources/     large icon and splash for Capacitor

@@ -4,42 +4,81 @@
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
 <meta name="theme-color" content="#5cb8f2" />
-<meta name="description" content="Sky Flight: fly a plane, collect stars and stay away from birds." />
-<title>Sky Flight</title>
+<meta name="description" content="Sky Flight 3D: fly a plane, shoot targets, land to refuel and repair." />
+<title>Sky Flight 3D</title>
 <link rel="icon" href="icons/favicon-64.png" />
 <link rel="apple-touch-icon" href="icons/icon-192.png" />
 <link rel="manifest" href="manifest.webmanifest" />
 <link rel="stylesheet" href="style.css" />
 </head>
-<body>
+<body data-state="start">
 <div id="app">
   <canvas id="game"></canvas>
 
-  <div id="hud" class="hud">
-    <div class="hud-side">
-      <button id="btn-sound" class="icon-btn" type="button" aria-label="Sound">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9h3l4-3v12l-4-3H4z" fill="currentColor"/><path class="wave" d="M15 9a4 4 0 0 1 0 6M17.5 6.5a7.5 7.5 0 0 1 0 11" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path class="slash" d="M15 9l6 6M21 9l-6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
-      </button>
-      <button id="btn-pause" class="icon-btn" type="button" aria-label="Pause">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="5" width="4" height="14" rx="1.5" fill="currentColor"/><rect x="14" y="5" width="4" height="14" rx="1.5" fill="currentColor"/></svg>
-      </button>
+  <!-- damage flash -->
+  <div id="flash" aria-hidden="true"></div>
+
+  <!-- HUD -->
+  <div id="hud">
+    <div class="hud-top">
+      <div class="stats">
+        <div class="stat">
+          <span class="stat-icon" aria-hidden="true">⛽</span>
+          <div class="bar"><i id="fuelFill"></i></div>
+        </div>
+        <div class="stat">
+          <span class="stat-icon" aria-hidden="true">❤️</span>
+          <div class="bar"><i id="healthFill"></i></div>
+        </div>
+      </div>
+
+      <div class="score"><span id="score">0</span><small>PTS</small></div>
+
+      <div class="hud-side">
+        <button id="btn-sound" class="icon-btn" type="button" aria-label="Sound">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9h3l4-3v12l-4-3H4z" fill="currentColor"/><path class="wave" d="M15 9a4 4 0 0 1 0 6M17.5 6.5a7.5 7.5 0 0 1 0 11" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path class="slash" d="M15 9l6 6M21 9l-6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+        </button>
+        <button id="btn-pause" class="icon-btn" type="button" aria-label="Pause">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="5" width="4" height="14" rx="1.5" fill="currentColor"/><rect x="14" y="5" width="4" height="14" rx="1.5" fill="currentColor"/></svg>
+        </button>
+      </div>
     </div>
-    <div class="hud-score"><span id="score">0</span></div>
-    <div class="hud-side"><span id="hearts" aria-label="Lives"></span></div>
+
+    <div class="readout" aria-hidden="true">
+      <div class="row"><span>ALT</span><b id="alt">0</b><em>FT</em></div>
+      <div class="row"><span>SPD</span><b id="spd">0</b><em>KMH</em></div>
+    </div>
+    <div class="targets" aria-hidden="true"><span>TARGETS</span><b id="targetCount">0</b></div>
+
+    <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+    <div class="controls">
+      <button id="btn-land" class="action-btn land" type="button">
+        <span class="land-icon" aria-hidden="true">🛬</span>
+        <span class="land-text">LAND</span>
+      </button>
+      <button id="btn-fire" class="action-btn fire" type="button" aria-label="Fire">FIRE</button>
+    </div>
   </div>
 
+  <!-- Start -->
   <div class="screen" id="screen-start">
     <div class="panel">
       <div class="plane-badge" aria-hidden="true">✈️</div>
-      <h1>Sky Flight</h1>
-      <p class="sub">Fly your plane, collect stars and stay away from the birds!</p>
-      <button id="btn-play" class="btn big" type="button">Start Game</button>
-      <p class="hint">Drag your finger on the screen to fly</p>
-      <p class="hint small">You can also use the arrow keys</p>
+      <h1>Sky Flight 3D</h1>
+      <p class="sub">Fly, shoot the targets, and land to refuel and repair.</p>
+      <ul class="how">
+        <li><b>Drag</b> one finger to fly</li>
+        <li><b>Hold FIRE</b> (or tap) to shoot</li>
+        <li><b>Land</b> when fuel is low: fuel and repairs go to 100%</li>
+      </ul>
+      <button id="btn-play" class="btn big" type="button">Start Flight</button>
+      <p class="hint" dir="rtl">با یک انگشت هواپیما را کنترل کن و با انگشت دیگر شلیک کن.</p>
       <p class="best">Best score: <b id="startBest">0</b></p>
     </div>
   </div>
 
+  <!-- Pause -->
   <div class="screen hidden" id="screen-pause">
     <div class="panel">
       <h2>Paused</h2>
@@ -49,9 +88,10 @@
     </div>
   </div>
 
+  <!-- Game over -->
   <div class="screen hidden" id="screen-over">
     <div class="panel">
-      <h2>Game Over!</h2>
+      <h2 id="overTitle">Game Over!</h2>
       <p class="score-line">Your score: <b id="finalScore">0</b></p>
       <p class="best">Best score: <b id="finalBest">0</b></p>
       <button id="btn-again" class="btn big" type="button">Play Again</button>
@@ -59,6 +99,6 @@
     </div>
   </div>
 </div>
-<script src="game.js"></script>
+<script type="module" src="game.js"></script>
 </body>
 </html>

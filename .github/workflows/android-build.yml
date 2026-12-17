@@ -1,10 +1,17 @@
-name: Android build
+name: Android build (Google Play AAB)
 
+# Builds the Google Play file (signed .aab).
+# Run it by hand (Actions > Run workflow), or push a tag like v1.0.0.
+# Secrets: ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD,
+#          ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD  (see docs/publish-play.md)
 on:
   workflow_dispatch:
   push:
     tags:
       - 'v*'
+
+permissions:
+  contents: write
 
 jobs:
   build:
@@ -22,6 +29,8 @@ jobs:
           java-version: '21'
 
       - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platforms;android-35 build-tools;35.0.0'
 
       - name: Install dependencies
         run: npm install
@@ -43,23 +52,37 @@ jobs:
           KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          VERSION_CODE: ${{ github.run_number }}
+          VERSION_NAME: ${{ github.ref_type == 'tag' && github.ref_name || format('1.0.{0}', github.run_number) }}
         run: |
+          set -euo pipefail
           cd android
-          if [ -n "$KEYSTORE_B64" ]; then
-            echo "$KEYSTORE_B64" | base64 --decode > release.keystore
-            export KEYSTORE_PATH="release.keystore"
+          if [ -n "${KEYSTORE_B64:-}" ]; then
+            export KEYSTORE_PATH="$PWD/release.keystore"
+            echo "$KEYSTORE_B64" | base64 --decode > "$KEYSTORE_PATH"
             ./gradlew bundleRelease --no-daemon
-            cp app/build/outputs/bundle/release/app-release.aab "$GITHUB_WORKSPACE/parvaz-release.aab"
+            cp app/build/outputs/bundle/release/app-release.aab "$GITHUB_WORKSPACE/sky-flight-release.aab"
+            echo "Signed AAB ready: sky-flight-release.aab"
           else
-            echo "No signing secrets. Building unsigned release and debug APK instead."
+            echo "No signing secrets found. Building a debug APK for testing instead."
             ./gradlew assembleDebug --no-daemon
-            cp app/build/outputs/apk/debug/app-debug.apk "$GITHUB_WORKSPACE/parvaz-debug.apk"
+            cp app/build/outputs/apk/debug/app-debug.apk "$GITHUB_WORKSPACE/sky-flight-debug.apk"
           fi
 
-      - uses: actions/upload-artifact@v4
+      - name: Keep the build file
+        uses: actions/upload-artifact@v4
         with:
-          name: parvaz-build
+          name: sky-flight
           path: |
-            parvaz-release.aab
-            parvaz-debug.apk
+            sky-flight-release.aab
+            sky-flight-debug.apk
           if-no-files-found: warn
+
+      - name: Attach the AAB to the GitHub release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            sky-flight-release.aab
+            sky-flight-debug.apk
+          fail_on_unmatched_files: false

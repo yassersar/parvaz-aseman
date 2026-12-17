@@ -57,7 +57,12 @@ cd android && ./gradlew bundleRelease
 | `ANDROID_KEY_ALIAS` | `parvaz` |
 | `ANDROID_KEY_PASSWORD` | رمز کلید |
 
-سپس از تب Actions گزینه «Android build» را اجرا کن (Run workflow). فایل AAB در بخش Artifacts آماده می‌شود.
+سپس از تب Actions گزینه «Android build» را اجرا کن (Run workflow). فایل امضاشده `sky-flight-release.aab` در بخش Artifacts آماده می‌شود.
+
+اگر یک تگ مثل `v1.0.0` را push کنی، همان فایل AAB به GitHub Release هم پیوست می‌شود.
+شماره نسخه (`versionCode`) خودکار از شماره اجرای workflow پر می‌شود، پس هر بیلد تازه نسخه بالاتر دارد.
+
+اگر Secretها را نسازی، workflow فقط یک APK آزمایشی (debug) می‌سازد که برای Google Play قابل قبول نیست.
 
 ## گام ۶ — ساخت برنامه در Play Console
 1. Play Console > Create app.
@@ -88,7 +93,7 @@ GitHub Pages را فعال کن:
 ## به‌روزرسانی بازی در آینده
 1. کد `www/` را تغییر بده.
 2. `npx cap sync android`
-3. عدد `versionCode` و `versionName` را در `android/app/build.gradle` بالا ببر.
+3. عدد `versionCode` و `versionName` را در `android/app/build.gradle` بالا ببر (در GitHub Actions خودکار است).
 4. AAB جدید بساز و بارگذاری کن.
 
 ## بررسی پیش از انتشار
