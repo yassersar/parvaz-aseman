@@ -666,50 +666,92 @@ for (let i = 0; i < 40; i++) {
   trees.push(t);
 }
 
-/* ---------------- runway ---------------- */
+/* ---------------- aircraft carrier ---------------- */
 const runway = new THREE.Group();
 {
-  const island = new THREE.Mesh(
-    new THREE.BoxGeometry(52, 3, 260),
-    new THREE.MeshStandardMaterial({ color: '#6f9a5d', roughness: 1 })
-  );
-  island.position.y = -1.5;
-  runway.add(island);
-
-  const beach = new THREE.Mesh(
-    new THREE.BoxGeometry(62, 1.4, 276),
-    new THREE.MeshStandardMaterial({ color: '#e6cf97', roughness: 1 })
-  );
-  beach.position.y = -2.1;
-  runway.add(beach);
-
-  const strip = new THREE.Mesh(
-    new THREE.BoxGeometry(18, 0.3, 170),
-    new THREE.MeshStandardMaterial({ color: '#4a5563', roughness: 1 })
-  );
-  strip.position.y = 0.05;
-  runway.add(strip);
-
+  const hullMat = new THREE.MeshStandardMaterial({ color: '#5d6670', roughness: 0.7, metalness: 0.3 });
+  const deckMat = new THREE.MeshStandardMaterial({ color: '#2e343c', roughness: 0.95 });
+  const towerMat = new THREE.MeshStandardMaterial({ color: '#6b747d', roughness: 0.7, metalness: 0.2 });
+  const darkMat = new THREE.MeshStandardMaterial({ color: '#1b2229', roughness: 0.4, metalness: 0.4 });
   const lineMat = new THREE.MeshStandardMaterial({ color: '#f5f7fa', roughness: 0.8 });
-  for (let z = -76; z <= 76; z += 14) {
-    const d = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.06, 7), lineMat);
+  const yellowMat = new THREE.MeshStandardMaterial({ color: '#f2c94c', roughness: 0.8 });
+
+  // hull and pointed bow
+  const hull = new THREE.Mesh(new THREE.BoxGeometry(50, 8, 220), hullMat);
+  hull.position.y = -4;
+  runway.add(hull);
+  const bow = new THREE.Mesh(new THREE.BoxGeometry(35.4, 8, 35.4), hullMat);
+  bow.rotation.y = Math.PI / 4;
+  bow.position.set(0, -4, -110);
+  runway.add(bow);
+
+  // flight deck, top surface at y = 0.2
+  const deck = new THREE.Mesh(new THREE.BoxGeometry(54, 0.5, 232), deckMat);
+  deck.position.y = -0.05;
+  runway.add(deck);
+
+  // landing centerline dashes
+  for (let z = -100; z <= 100; z += 13) {
+    const d = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.06, 6.5), lineMat);
     d.position.set(0, 0.22, z);
     runway.add(d);
   }
-  const edgeMat = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.8 });
-  for (const sx of [-8.4, 8.4]) {
-    const e = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.06, 170), edgeMat);
+
+  // landing area side lines and outer deck edges
+  for (const sx of [-6, 6]) {
+    const e = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.06, 206), lineMat);
     e.position.set(sx, 0.22, 0);
     runway.add(e);
   }
+  for (const sx of [-26.2, 26.2]) {
+    const e = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.06, 230), yellowMat);
+    e.position.set(sx, 0.22, 0);
+    runway.add(e);
+  }
+
+  // angled deck line on the left
+  const angled = new THREE.Group();
+  angled.position.set(-15, 0.22, 0);
+  angled.rotation.y = 0.085;
+  for (let z = -96; z <= 96; z += 13) {
+    const d = new THREE.Mesh(new THREE.BoxGeometry(0.8, 0.06, 6.5), yellowMat);
+    d.position.set(0, 0, z);
+    angled.add(d);
+  }
+  runway.add(angled);
+
+  // deck edge lights
   const lightMat = new THREE.MeshBasicMaterial({ color: '#8bff9a' });
-  for (let z = -70; z <= 70; z += 20) {
-    for (const sx of [-10.6, 10.6]) {
-      const l = new THREE.Mesh(new THREE.BoxGeometry(0.8, 0.5, 0.8), lightMat);
-      l.position.set(sx, 0.3, z);
+  for (let z = -100; z <= 100; z += 20) {
+    for (const sx of [-26.8, 26.8]) {
+      const l = new THREE.Mesh(new THREE.BoxGeometry(0.8, 0.4, 0.8), lightMat);
+      l.position.set(sx, 0.25, z);
       runway.add(l);
     }
   }
+
+  // island superstructure on the right side
+  const island = new THREE.Group();
+  const base = new THREE.Mesh(new THREE.BoxGeometry(9, 6, 38), towerMat);
+  base.position.set(0, 3.2, 0);
+  island.add(base);
+  const bridge = new THREE.Mesh(new THREE.BoxGeometry(7, 3.5, 22), towerMat);
+  bridge.position.set(-0.4, 7.95, 2);
+  island.add(bridge);
+  const windows = new THREE.Mesh(new THREE.BoxGeometry(7.1, 1, 20), darkMat);
+  windows.position.set(-0.4, 8.7, 2);
+  island.add(windows);
+  const funnel = new THREE.Mesh(new THREE.BoxGeometry(2.4, 3.2, 5), darkMat);
+  funnel.position.set(0, 11, -10);
+  island.add(funnel);
+  const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.22, 8, 6), darkMat);
+  mast.position.set(0, 13.5, 2);
+  island.add(mast);
+  const radar = new THREE.Mesh(new THREE.BoxGeometry(5, 0.3, 1.2), darkMat);
+  radar.position.set(0, 16, 2);
+  island.add(radar);
+  island.position.set(21, 0.2, -6);
+  runway.add(island);
 }
 runway.position.set(0, 0, -420);
 scene.add(runway);
