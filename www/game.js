@@ -684,6 +684,14 @@ const runway = new THREE.Group();
   bow.rotation.y = Math.PI / 4;
   bow.position.set(0, -4, -110);
   runway.add(bow);
+  const keel = new THREE.Mesh(new THREE.BoxGeometry(50.4, 1.6, 220.4), darkMat);
+  keel.position.y = -7.2;
+  runway.add(keel);
+  for (const sx of [-26.2, 26.2]) {
+    const walk = new THREE.Mesh(new THREE.BoxGeometry(2.4, 0.5, 180), towerMat);
+    walk.position.set(sx, -0.4, 0);
+    runway.add(walk);
+  }
 
   // flight deck, top surface at y = 0.2
   const deck = new THREE.Mesh(new THREE.BoxGeometry(54, 0.5, 232), deckMat);
@@ -750,11 +758,56 @@ const runway = new THREE.Group();
   const radar = new THREE.Mesh(new THREE.BoxGeometry(5, 0.3, 1.2), darkMat);
   radar.position.set(0, 16, 2);
   island.add(radar);
+  const dome = new THREE.Mesh(new THREE.SphereGeometry(1.1, 12, 10), darkMat);
+  dome.position.set(-0.4, 10.5, 6);
+  island.add(dome);
   island.position.set(21, 0.2, -6);
   runway.add(island);
 }
 runway.position.set(0, 0, -420);
 scene.add(runway);
+
+/* ---------------- parked aircraft on the carrier ---------------- */
+const parked = [];
+const PARK_SPOTS = [
+  [12, -96], [12, -74], [12, -52], [12, 32], [12, 54], [12, 76], [12, 96],
+  [-13, -94], [-14, -70], [-15, -42], [-14, 30], [-15, 55], [-13, 82]
+];
+const parkedPlaneModel = buildPlane();
+parkedPlaneModel.userData.jets.forEach((f) => { f.visible = false; });
+parkedPlaneModel.userData.gear.visible = true;
+parkedPlaneModel.userData = {};
+const parkedHeliModel = buildHelicopter();
+
+function parkAircraft() {
+  while (parked.length) runway.remove(parked.pop());
+  const spots = PARK_SPOTS.slice();
+  for (let i = spots.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [spots[i], spots[j]] = [spots[j], spots[i]];
+  }
+  const count = 3 + Math.floor(Math.random() * 3); // 3 to 5
+  for (let i = 0; i < count; i++) {
+    const [x, z] = spots[i];
+    let mesh;
+    if (Math.random() < 0.6) {
+      mesh = parkedPlaneModel.clone();
+      const s = rand(0.72, 0.85);
+      mesh.scale.setScalar(s);
+      mesh.position.set(x, 0.2 + 1.45 * s, z);
+      mesh.rotation.y = rand(-0.25, 0.25) + (Math.random() < 0.3 ? Math.PI : 0);
+    } else {
+      mesh = parkedHeliModel.clone();
+      const s = rand(0.85, 1.0);
+      mesh.scale.setScalar(s);
+      mesh.position.set(x, 0.2 + 0.61 * s, z);
+      mesh.rotation.y = rand(0, Math.PI * 2);
+    }
+    runway.add(mesh);
+    parked.push(mesh);
+  }
+}
+parkAircraft();
 
 /* ---------------- UI state ---------------- */
 function setState(s) {
@@ -860,6 +913,7 @@ function resetGame() {
   plane.roll = 0; plane.pitch = 0; plane.yaw = 0;
   gearT = 0;
   runway.position.z = plane.z - 460;
+  parkAircraft();
   updateHud();
 }
 
