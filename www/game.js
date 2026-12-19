@@ -401,10 +401,9 @@ function spawnEnemy() {
     hp: big ? 2 : 1,
     points: big ? 25 : 10,
     radius: big ? 2.6 : 1.8,
+    damage: big ? 34 : 22,
     speed: (big ? 26 : 33) + Math.min(16, GAME.score * 0.03) + rand(0, 5),
-    sway: rand(0, Math.PI * 2),
-    baseX: ex,
-    baseY: ey
+    sway: rand(0, Math.PI * 2)
   });
 }
 
@@ -457,7 +456,6 @@ function buildHelicopter() {
 }
 
 function spawnHelicopter() {
-  if (enemies.length > 14) return;
   const mesh = buildHelicopter();
   const ex = clamp(plane.x + rand(-14, 14), -24, 24);
   const ey = clamp(plane.y + rand(-6, 6), 4, 18);
@@ -471,12 +469,7 @@ function spawnHelicopter() {
     radius: 2.2,
     speed: 18 + Math.min(8, GAME.score * 0.02) + rand(0, 4),
     sway: rand(0, Math.PI * 2),
-    baseX: ex,
-    baseY: ey,
-    damage: 24,
-    boomScale: 1.2,
-    rotor: mesh.userData.rotor,
-    tailRotor: mesh.userData.tailRotor
+    damage: 24
   });
 }
 
@@ -504,9 +497,7 @@ function buildGift() {
   const grip = new THREE.Mesh(GIFT_GEO.grip, GIFT_MAT.dark);
   grip.position.set(-0.35, -0.55, 0);
   g.add(grip);
-  const glow = new THREE.Mesh(GIFT_GEO.glow, GIFT_MAT.glow);
-  g.add(glow);
-  g.userData.glow = glow;
+  g.add(new THREE.Mesh(GIFT_GEO.glow, GIFT_MAT.glow));
   return g;
 }
 
@@ -515,8 +506,9 @@ function spawnGift() {
   const gx = clamp(plane.x + rand(-16, 16), -24, 24);
   const gy = clamp(plane.y + rand(-6, 8), 5, 19);
   mesh.position.set(gx, gy, plane.z - 210);
+  mesh.rotation.y = rand(0, Math.PI * 2);
   scene.add(mesh);
-  gifts.push({ mesh, x: gx, y: gy, z: mesh.position.z, spin: rand(0, Math.PI * 2) });
+  gifts.push(mesh);
 }
 
 function activateRapid() {
@@ -525,9 +517,11 @@ function activateRapid() {
   sfx.ready();
 }
 
-function removeGift(i) {
-  const g = gifts[i];
-  scene.remove(g.mesh);
+function pickupGift(i) {
+  const m = gifts[i];
+  activateRapid();
+  explosion(m.position.x, m.position.y, m.position.z, 0.9);
+  scene.remove(m);
   gifts.splice(i, 1);
 }
 
@@ -535,7 +529,7 @@ function removeEnemy(i, boom) {
   const e = enemies[i];
   scene.remove(e.mesh);
   enemies.splice(i, 1);
-  if (boom) explosion(e.mesh.position.x, e.mesh.position.y, e.mesh.position.z, e.boomScale || (e.big ? 1.4 : 1));
+  if (boom) explosion(e.mesh.position.x, e.mesh.position.y, e.mesh.position.z, e.big ? 1.4 : 1);
 }
 
 /* ---------------- bullets ---------------- */
@@ -545,15 +539,15 @@ const bullets = [];
 
 function shoot() {
   if (GAME.state !== 'playing' || GAME.fireCooldown > 0) return;
-  GAME.fireCooldown = GAME.rapidTimer > 0 ? 0.09 : 0.13;
-  const count = GAME.rapidTimer > 0 ? 5 : 1;
-  const spread = GAME.rapidTimer > 0 ? 0.18 : 0;
+  const rapid = GAME.rapidTimer > 0;
+  GAME.fireCooldown = rapid ? 0.09 : 0.13;
+  const count = rapid ? 5 : 1;
   for (let i = 0; i < count; i++) {
-    const off = (i - (count - 1) / 2) * (count > 1 ? 1.1 : 0);
+    const off = (i - (count - 1) / 2) * 1.1;
     const m = new THREE.Mesh(bulletGeo, bulletMat);
     m.position.set(plane.x + off * 0.6, plane.y - 0.02, plane.z - 3.2);
     scene.add(m);
-    bullets.push({ mesh: m, vx: off * spread * 90 });
+    bullets.push({ mesh: m, vx: off * 16.2 });
   }
   sfx.shoot();
 }
@@ -800,7 +794,7 @@ function clearWorld() {
   while (enemies.length) scene.remove(enemies.pop().mesh);
   while (bullets.length) scene.remove(bullets.pop().mesh);
   while (sparks.length) scene.remove(sparks.pop().mesh);
-  while (gifts.length) scene.remove(gifts.pop().mesh);
+  while (gifts.length) scene.remove(gifts.pop());
 }
 
 function resetGame() {
@@ -813,8 +807,8 @@ function resetGame() {
   GAME.fireCooldown = 0;
   GAME.spawnTimer = 1.0;
   GAME.spawnCount = 0;
-  GAME.nextHeliAt = 3 + Math.floor(Math.random() * 4);
-  GAME.giftTimer = 6 + Math.random() * 6;
+  GAME.nextHeliAt = 3 + Math.floor(rand(0, 4));
+  GAME.giftTimer = rand(6, 12);
   GAME.rapidTimer = 0;
   GAME.ready = false;
   GAME.lowFuelWarned = false;
@@ -886,7 +880,8 @@ function startLanding(auto) {
     explosion(e.mesh.position.x, e.mesh.position.y, e.mesh.position.z, 0.6);
     scene.remove(enemies.pop().mesh);
   }
-  while (gifts.length) scene.remove(gifts.pop().mesh);
+  while (gifts.length) scene.remove(gifts.pop());
+  GAME.rapidTimer = 0;
   setState('landing');
   showToast(auto ? 'Out of fuel! Landing now…' : 'Landing…', 2000);
   sfx.touchdown();
@@ -1006,7 +1001,7 @@ function updateFlying(dt) {
     if (GAME.spawnCount >= GAME.nextHeliAt) {
       if (Math.random() < 0.75) spawnHelicopter();
       GAME.spawnCount = 0;
-      GAME.nextHeliAt = 3 + Math.floor(Math.random() * 4);
+      GAME.nextHeliAt = 3 + Math.floor(rand(0, 4));
     }
     GAME.spawnTimer = Math.max(0.55, 1.35 - GAME.score * 0.004) * rand(0.85, 1.25);
   }
@@ -1020,8 +1015,8 @@ function updateFlying(dt) {
     p.y += Math.sin(performance.now() * 0.0016 + e.sway) * dt * 1.4;
     if (e.heli) {
       e.mesh.rotation.y += dt * 0.6;
-      if (e.rotor) e.rotor.rotation.y += dt * 18;
-      if (e.tailRotor) e.tailRotor.rotation.z += dt * 26;
+      e.mesh.userData.rotor.rotation.y += dt * 18;
+      e.mesh.userData.tailRotor.rotation.z += dt * 26;
     } else {
       e.mesh.rotation.z = Math.sin(performance.now() * 0.002 + e.sway) * 0.25;
     }
@@ -1029,7 +1024,7 @@ function updateFlying(dt) {
     const dx = p.x - plane.x, dy = p.y - plane.y, dz = p.z - plane.z;
     if (dx * dx + dy * dy + dz * dz < 10) {
       removeEnemy(i, true);
-      damage(e.damage || (e.big ? 34 : 22));
+      damage(e.damage);
       if (GAME.state !== 'playing') return;
       sfx.hit();
       continue;
@@ -1041,25 +1036,23 @@ function updateFlying(dt) {
   GAME.giftTimer -= dt;
   if (GAME.giftTimer <= 0) {
     spawnGift();
-    GAME.giftTimer = 14 + Math.random() * 12;
+    GAME.giftTimer = rand(14, 26);
   }
   if (GAME.rapidTimer > 0) GAME.rapidTimer = Math.max(0, GAME.rapidTimer - dt);
 
   // gifts update
   for (let i = gifts.length - 1; i >= 0; i--) {
-    const g = gifts[i];
-    const m = g.mesh;
+    const m = gifts[i];
     m.rotation.y += dt * 1.6;
-    m.position.y += Math.sin(performance.now() * 0.002 + g.spin) * dt * 0.6;
-    if (m.position.z > plane.z + 40) { removeGift(i); continue; }
+    if (m.position.z > plane.z + 40) {
+      scene.remove(m);
+      gifts.splice(i, 1);
+      continue;
+    }
     const dx = m.position.x - plane.x;
     const dy = m.position.y - plane.y;
     const dz = m.position.z - plane.z;
-    if (dx * dx + dy * dy + dz * dz < 12) {
-      activateRapid();
-      explosion(m.position.x, m.position.y, m.position.z, 0.9);
-      removeGift(i);
-    }
+    if (dx * dx + dy * dy + dz * dz < 12) pickupGift(i);
   }
 
   // bullets
@@ -1067,18 +1060,16 @@ function updateFlying(dt) {
     const b = bullets[i];
     const p = b.mesh.position;
     p.z -= 250 * dt;
-    p.x += (b.vx || 0) * dt;
+    p.x += b.vx * dt;
     let dead = p.z < plane.z - 420;
 
     if (!dead) {
       // gift pickup by bullet
       for (let g = gifts.length - 1; g >= 0; g--) {
-        const q = gifts[g].mesh.position;
+        const q = gifts[g].position;
         if (Math.abs(p.x - q.x) < 1.6 && Math.abs(p.y - q.y) < 1.6 && Math.abs(p.z - q.z) < 3) {
-          activateRapid();
-          explosion(q.x, q.y, q.z, 0.9);
+          pickupGift(g);
           sfx.boom();
-          removeGift(g);
           dead = true;
           break;
         }
@@ -1098,7 +1089,7 @@ function updateFlying(dt) {
           updateHud();
           if (e.hp <= 0) {
             GAME.score += e.points;
-            explosion(q.x, q.y, q.z, e.boomScale || (e.big ? 1.4 : 1));
+            explosion(q.x, q.y, q.z, e.big ? 1.4 : 1);
             sfx.boom();
             removeEnemy(j, false);
             updateHud();
